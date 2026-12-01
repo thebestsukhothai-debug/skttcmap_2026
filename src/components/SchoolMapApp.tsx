@@ -3,7 +3,6 @@ import {
   Building2,
   ChevronDown,
   ChevronUp,
-  Compass,
   Eye,
   EyeOff,
   MapPin,
@@ -30,16 +29,64 @@ const CATEGORY_TABS: Array<{ id: CampusCategory; label: string }> = [
   { id: 'landmark', label: 'จุดสำคัญ' },
 ];
 
+function getThailandTimeHours(): number {
+  const now = new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Bangkok',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const hourStr = parts.find((p) => p.type === 'hour')?.value;
+    const minStr = parts.find((p) => p.type === 'minute')?.value;
+    if (hourStr !== undefined && minStr !== undefined) {
+      const h = Number(hourStr) % 24;
+      const m = Number(minStr);
+      if (Number.isFinite(h) && Number.isFinite(m)) {
+        return h + m / 60;
+      }
+    }
+  } catch {
+    // Fallback to fixed UTC+7 offset if timezone lookup fails
+  }
+  const bangkok = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return bangkok.getUTCHours() + bangkok.getUTCMinutes() / 60;
+}
+
 function formatThaiTime(hours: number): { clock: string; period: string; isNight: boolean } {
   const normalized = ((hours % 24) + 24) % 24;
-  const h = Math.floor(normalized);
-  const m = Math.round((normalized - h) * 60) % 60;
+  const totalMinutes = Math.round(normalized * 60) % (24 * 60);
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
   const clock = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} น.`;
 
   if (normalized >= 5.5 && normalized < 9) return { clock, period: 'ยามเช้า', isNight: false };
   if (normalized >= 9 && normalized < 16.5) return { clock, period: 'กลางวัน', isNight: false };
   if (normalized >= 16.5 && normalized < 19) return { clock, period: 'ยามเย็น', isNight: false };
   return { clock, period: 'กลางคืน', isNight: true };
+}
+
+function getThaiCompassInfo(headingDeg: number): {
+  abbr: string;
+  shortTh: string;
+  labelTh: string;
+  deg: number;
+} {
+  const normalized = ((headingDeg % 360) + 360) % 360;
+  const deg = Math.round(normalized) % 360;
+  const dirs = [
+    { abbr: 'N', shortTh: 'เหนือ', labelTh: 'เหนือ' },
+    { abbr: 'NE', shortTh: 'ตอ.น.', labelTh: 'ตะวันออกเฉียงเหนือ' },
+    { abbr: 'E', shortTh: 'ตะวันออก', labelTh: 'ตะวันออก' },
+    { abbr: 'SE', shortTh: 'ตอ.ต.', labelTh: 'ตะวันออกเฉียงใต้' },
+    { abbr: 'S', shortTh: 'ใต้', labelTh: 'ใต้' },
+    { abbr: 'SW', shortTh: 'ตต.ต.', labelTh: 'ตะวันตกเฉียงใต้' },
+    { abbr: 'W', shortTh: 'ตะวันตก', labelTh: 'ตะวันตก' },
+    { abbr: 'NW', shortTh: 'ตต.น.', labelTh: 'ตะวันตกเฉียงเหนือ' },
+  ];
+  const idx = Math.round(normalized / 45) % 8;
+  return { ...dirs[idx], deg };
 }
 
 export default function SchoolMapApp() {
@@ -54,8 +101,9 @@ export default function SchoolMapApp() {
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategory, setActiveCategory] = useState<CampusCategory>('all');
-  const [timeOfDay, setTimeOfDay] = useState<number>(10.5);
+  const [timeOfDay, setTimeOfDay] = useState<number>(() => getThailandTimeHours());
   const [eastGateOpen, setEastGateOpen] = useState<boolean>(false);
+  const [headingDeg, setHeadingDeg] = useState<number>(0);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [retryKey, setRetryKey] = useState<number>(0);
   const [hintPhase, setHintPhase] = useState<'visible' | 'fading' | 'hidden'>('visible');
@@ -95,6 +143,7 @@ export default function SchoolMapApp() {
   }, [activeCategory, searchQuery]);
 
   const timeInfo = useMemo(() => formatThaiTime(timeOfDay), [timeOfDay]);
+  const compassInfo = useMemo(() => getThaiCompassInfo(headingDeg), [headingDeg]);
 
   const handleSelectBuilding = useCallback((id: string | null) => {
     setSelectedId(id);
@@ -160,6 +209,7 @@ export default function SchoolMapApp() {
           setHoveredId(id);
         },
         onUpdateLabels: handleUpdateLabels,
+        onCompassChange: (deg) => setHeadingDeg(deg),
         onContextLost: (lost) => setContextLost(lost),
       });
       sceneRef.current = campusScene;
@@ -175,7 +225,7 @@ export default function SchoolMapApp() {
 
   useEffect(() => {
     sceneRef.current?.setTimeOfDay(timeOfDay);
-  }, [timeOfDay]);
+  }, [timeOfDay, retryKey]);
 
   useEffect(() => {
     sceneRef.current?.setEastGateOpen(eastGateOpen);
@@ -625,13 +675,48 @@ export default function SchoolMapApp() {
             </span>
           </button>
 
-          <div
-            className={`flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium ${panelSurface}`}
-            title="ทิศเหนืออยู่ด้านบนของแผนที่ (ด้านหลังอาคารช่างไฟฟ้า F)"
+          <button
+            type="button"
+            onClick={() => handleSelectBuilding(null)}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+            title={`กำลังหันหน้าไปทิศ${compassInfo.labelTh} (${compassInfo.deg}°) · ด้านหน้าประตูวิทยาลัยคือทิศใต้ (S) · คลิกเพื่อกลับมุมมองทิศเหนือ`}
           >
-            <Compass className="w-3.5 h-3.5 text-blue-500" />
-            <span>N เหนือ</span>
-          </div>
+            <svg
+              viewBox="0 0 24 24"
+              className="w-4 h-4 shrink-0"
+              aria-hidden="true"
+            >
+              <circle
+                cx="12"
+                cy="12"
+                r="10"
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity="0.25"
+                strokeWidth="1.5"
+              />
+              <g
+                style={{
+                  transform: `rotate(${-headingDeg}deg)`,
+                  transformOrigin: '12px 12px',
+                }}
+              >
+                <polygon points="12,3 14.8,12 9.2,12" fill="#ef4444" />
+                <polygon
+                  points="12,21 14.8,12 9.2,12"
+                  fill="currentColor"
+                  fillOpacity="0.35"
+                />
+                <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+              </g>
+            </svg>
+            <span className="font-display font-bold text-blue-500">{compassInfo.abbr}</span>
+            <span className="sm:hidden">{compassInfo.shortTh}</span>
+            <span className="hidden sm:inline">{compassInfo.labelTh}</span>
+            <span className={`hidden sm:inline tabular-nums text-[11px] ${mutedText}`}>
+              {compassInfo.deg}°
+            </span>
+          </button>
         </div>
       </div>
 

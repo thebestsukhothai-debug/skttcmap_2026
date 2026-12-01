@@ -14,6 +14,7 @@ export interface CampusBuilding {
   accentColor?: string;
   style:
     | 'multi-story'
+    | 'twin-admin'
     | 'workshop'
     | 'workshop-L'
     | 'workshop-stepped'
@@ -273,8 +274,12 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
     floors: 2,
     labelOffsetY: 14,
     cameraOffset: [26, 20, 26],
-    subRooms: ['หอประชุมกาญจนาภิเษก', 'โรงอาหารกลางวิทยาลัย'],
-    description: 'อาคารหลังคาทรงไทยสีแดงเลือดหมู ใช้จัดพิธีการสำคัญและเป็นโรงอาหารกลาง',
+    subRooms: [
+      'ชั้น 1 (พื้นที่โล่ง): โรงอาหารกลางวิทยาลัย (โต๊ะรับประทานอาหารนักเรียน)',
+      'ชั้น 2: หอประชุมกาญจนาภิเษก',
+    ],
+    description:
+      'อาคาร 2 ชั้น หลังคาทรงไทยสีแดงเลือดหมู ชั้นล่างเป็นพื้นที่โล่งมีโต๊ะรับประทานอาหารของนักเรียนประมาณ 60% ของพื้นที่ ชั้นบนเป็นหอประชุมกาญจนาภิเษก',
     hasNightLights: true,
   },
   {
@@ -283,21 +288,45 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
     nameTh: 'อาคารอำนวยการ',
     shortNameTh: 'M อาคารอำนวยการ',
     category: 'academic',
-    position: [28, 0, 70],
-    size: [30, 10.5, 10],
+    position: [34, 0, 70.5],
+    size: [33, 10.5, 10],
+    roofColor: '#881337',
+    wallColor: '#ffffff',
+    accentColor: '#f59e0b',
+    style: 'twin-admin',
+    floors: 3,
+    labelOffsetY: 16,
+    cameraOffset: [-22, 22, 34],
+    subRooms: [
+      'อาคารแฝด 3 ชั้น (ฝั่งตะวันตก และ ฝั่งตะวันออก)',
+      'ทางเชื่อมอาคาร 3 ชั้นระหว่างอาคารแฝด',
+      'สำนักงานผู้อำนวยการ งานทะเบียน และฝ่ายบริหาร',
+    ],
+    description:
+      'อาคารบริหารหลักแบบแฝด 3 ชั้นสองหลัง หลังคาสีแดงเลือดหมู เชื่อมต่อถึงกันด้วยทางเชื่อมอาคาร 3 ชั้น อยู่ด้านขวาใกล้ทางเข้าหลัก',
+    hasNightLights: true,
+  },
+  {
+    id: 'SOJ',
+    code: 'สอจ.',
+    nameTh: 'ห้อง สอจ. (สำนักงานอาชีวศึกษาจังหวัดสุโขทัย)',
+    shortNameTh: 'สอจ. จังหวัดสุโขทัย',
+    category: 'academic',
+    position: [10.5, 0, 70.5],
+    size: [9.0, 4.6, 8.8],
     roofColor: '#881337',
     wallColor: '#ffffff',
     accentColor: '#f59e0b',
     style: 'multi-story',
-    floors: 3,
-    labelOffsetY: 15.5,
-    cameraOffset: [-24, 21, 28],
+    floors: 1,
+    labelOffsetY: 9.5,
+    cameraOffset: [16, 14, 22],
     subRooms: [
-      'สำนักงานผู้อำนวยการและฝ่ายบริหาร',
-      'งานทะเบียนและประชาสัมพันธ์',
-      'M3 อาคารอำนวยการ ชั้น 3 (ห้องโสตฯ)',
+      'สำนักงานอาชีวศึกษาจังหวัดสุโขทัย (สอจ.)',
+      'อาคารชั้นเดียว หลังคาสีแดงเลือดหมู (ฝั่งซ้ายสุดของอาคารอำนวยการ)',
     ],
-    description: 'อาคารบริหารหลัก 3 ชั้น หลังคาสีแดงเลือดหมู ตั้งอยู่ด้านขวาใกล้ทางเข้าหลัก',
+    description:
+      'ห้อง สอจ. สำนักงานอาชีวศึกษาจังหวัดสุโขทัย อาคารชั้นเดียวหลังคาสีแดงเลือดหมู ตั้งอยู่ด้านซ้ายสุดเมื่อหันหน้าเข้าหาอาคารอำนวยการ',
     hasNightLights: true,
   },
   {
@@ -502,7 +531,7 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
   {
     id: 'BUDDHA',
     code: 'องค์พระ',
-    nameTh: 'หอพระประจำวิทยาลัย',
+    nameTh: 'ลานองค์พระประจำวิทยาลัย',
     shortNameTh: 'องค์พระ',
     category: 'landmark',
     position: [-14, 0, 53],
@@ -513,8 +542,8 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
     style: 'shrine',
     labelOffsetY: 9.5,
     cameraOffset: [14, 13, 16],
-    subRooms: ['ลานสักการะสิ่งศักดิ์สิทธิ์ประจำวิทยาลัย'],
-    description: 'ศาลาประดิษฐานองค์พระ ด้านข้างหอประชุมกาญจนาภิเษก',
+    subRooms: ['องค์พระผู้หญิงองค์ยืนสีทอง (กลางแจ้ง)', 'ลานสักการะสิ่งศักดิ์สิทธิ์ประจำวิทยาลัย'],
+    description: 'ลานประดิษฐานองค์พระผู้หญิงองค์ยืนสีทองกลางแจ้ง ด้านข้างหอประชุมกาญจนาภิเษก',
     hasNightLights: true,
   },
   {

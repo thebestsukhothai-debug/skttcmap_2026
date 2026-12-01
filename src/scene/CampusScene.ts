@@ -11,6 +11,7 @@ import {
   createHighwaySignTexture,
   createHighwayTexture,
   createLightPoolTexture,
+  createRicePaddyTexture,
 } from './textures';
 
 export interface ProjectedLabel {
@@ -25,6 +26,7 @@ export interface CampusSceneCallbacks {
   onSelectBuilding: (id: string | null) => void;
   onHoverBuilding: (id: string | null) => void;
   onUpdateLabels: (labels: ProjectedLabel[]) => void;
+  onCompassChange?: (headingDeg: number) => void;
   onContextLost?: (lost: boolean) => void;
 }
 
@@ -53,6 +55,24 @@ interface PondFish {
   speed: number;
   phase: number;
   rippleProgress: number;
+}
+
+interface FootballPlayer {
+  group: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  team: 'red' | 'blue';
+  role: 'gk' | 'outfield';
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  homeX: number;
+  homeZ: number;
+  angle: number;
+  stridePhase: number;
 }
 
 // Reusable scratch math objects (zero GC in render loop)
@@ -99,6 +119,11 @@ export class CampusScene {
   private builtAssets!: BuiltCampusAssets;
   private cars: HighwayCar[] = [];
   private pondFish: PondFish[] = [];
+  private footballPlayers: FootballPlayer[] = [];
+  private soccerBall!: THREE.Mesh;
+  private ballPos = new THREE.Vector3(32, 0.6, 29);
+  private ballVel = new THREE.Vector3(2.8, 2.2, -3.5);
+  private ballKickCooldown = 0;
   private frontPondMesh!: THREE.Mesh;
 
   private raycaster = new THREE.Raycaster();
@@ -109,6 +134,7 @@ export class CampusScene {
   private eastGateOpen = false;
   private targetTimeOfDay = 10.5;
   private currentTimeOfDay = 10.5;
+  private lastHeadingDeg = -999;
   private frameId = 0;
   private disposed = false;
 
@@ -192,7 +218,7 @@ export class CampusScene {
     this.scene.environmentIntensity = 0.65;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(45, width / height, 1, 900);
+    this.camera = new THREE.PerspectiveCamera(45, width / height, 1, 1600);
     this.camera.position.set(...CAMPUS_OVERVIEW_CAMERA.position);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -220,8 +246,10 @@ export class CampusScene {
     this.buildStreetLamps();
     this.buildHighwayCars();
     this.buildPondFish();
+    this.buildFootballMatch();
 
     this.applyAtmosphere(this.currentTimeOfDay);
+    this.updateCompassHeading();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -229,6 +257,19 @@ export class CampusScene {
 
     this.bindEvents();
     this.tick();
+  }
+
+  private updateCompassHeading() {
+    const dx = this.controls.target.x - this.camera.position.x;
+    const dz = this.controls.target.z - this.camera.position.z;
+    if (dx * dx + dz * dz <= 1e-4) return;
+    // Front gate (+Z) is South, back of campus (-Z) is North
+    const deg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+    const rounded = Math.round(deg) % 360;
+    if (rounded !== this.lastHeadingDeg) {
+      this.lastHeadingDeg = rounded;
+      this.callbacks.onCompassChange?.(deg);
+    }
   }
 
   private track<T extends { dispose: () => void }>(item: T): T {
@@ -333,36 +374,101 @@ export class CampusScene {
   private buildTerrainAndRoads() {
     const maxAniso = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
 
-    // Extended countryside grass (prevents floating rectangle island)
-    const outerGrass = new THREE.Mesh(
-      this.track(new THREE.PlaneGeometry(760, 760)),
-      this.track(new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.95 })),
+    // Extended Sukhothai soft green rice-paddy plain (ทุ่งนาขจีรอบวิทยาลัย)
+    const ricePaddyTex = this.track(createRicePaddyTexture(maxAniso));
+    const outerPlain = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(1600, 1600)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          map: ricePaddyTex,
+          color: 0xf8fafc,
+          roughness: 0.94,
+          metalness: 0.0,
+        }),
+      ),
     );
-    outerGrass.rotation.x = -Math.PI / 2;
-    outerGrass.position.y = -0.18;
-    outerGrass.receiveShadow = true;
-    this.scene.add(outerGrass);
+    outerPlain.rotation.x = -Math.PI / 2;
+    outerPlain.position.y = -0.18;
+    outerPlain.receiveShadow = true;
+    this.scene.add(outerPlain);
 
-    // Distant low-poly Sukhothai hills on the northern/western horizon
-    const hillMat = this.track(
-      new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9, flatShading: true }),
-    );
-    const hillGeo = this.track(new THREE.ConeGeometry(42, 26, 6));
-    const hills: Array<[number, number, number, number]> = [
-      [-190, -210, 1.4, 1.3],
-      [-120, -225, 1.8, 1.5],
-      [-40, -235, 1.3, 1.1],
-      [80, -220, 1.6, 1.4],
-      [180, -205, 1.5, 1.2],
-      [-210, -80, 1.3, 1.1],
-      [-215, 30, 1.4, 1.2],
+    // Sparse low-poly Sugar Palm trees (ต้นตาลโตนด) scattered in surrounding rice paddies
+    const palmCoords: Array<[number, number]> = [
+      [-115, 75],
+      [-135, 32],
+      [-122, -28],
+      [-150, -85],
+      [-98, -155],
+      [105, 82],
+      [125, 22],
+      [112, -45],
+      [142, -110],
+      [-175, 105],
+      [165, -165],
+      [-15, -185],
     ];
-    hills.forEach(([hx, hz, sx, sy]) => {
-      const hill = new THREE.Mesh(hillGeo, hillMat);
-      hill.position.set(hx, (26 * sy) / 2 - 1, hz);
-      hill.scale.set(sx, sy, sx);
-      hill.rotation.y = hx * 0.1;
-      this.scene.add(hill);
+    const palmTrunkGeo = this.track(new THREE.CylinderGeometry(0.24, 0.42, 11.5, 5));
+    palmTrunkGeo.translate(0, 5.75, 0);
+    const palmTrunkMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x8d6e63, roughness: 0.9, flatShading: true }),
+    );
+    const palmCrownGeo = this.track(new THREE.DodecahedronGeometry(2.2, 0));
+    palmCrownGeo.scale(1.15, 0.72, 1.15);
+    palmCrownGeo.translate(0, 11.6, 0);
+    const palmCrownMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.85, flatShading: true }),
+    );
+    const palmTrunkInst = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmCoords.length);
+    const palmCrownInst = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmCoords.length);
+    const palmDummy = new THREE.Object3D();
+    palmCoords.forEach(([px, pz], i) => {
+      const sc = 0.88 + (i % 4) * 0.1;
+      palmDummy.position.set(px, -0.18, pz);
+      palmDummy.rotation.set(0, i * 1.1, 0);
+      palmDummy.scale.setScalar(sc);
+      palmDummy.updateMatrix();
+      palmTrunkInst.setMatrixAt(i, palmDummy.matrix);
+      palmCrownInst.setMatrixAt(i, palmDummy.matrix);
+    });
+    palmTrunkInst.instanceMatrix.needsUpdate = true;
+    palmCrownInst.instanceMatrix.needsUpdate = true;
+    this.scene.add(palmTrunkInst, palmCrownInst);
+
+    // Distant Khao Luang Sukhothai Mountain Range (เขาหลวงสุโขทัย) far on the W / NW / N horizon
+    const mainMountainMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x6f9e8e, roughness: 0.92, flatShading: true }),
+    );
+    const foothillMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x88b39a, roughness: 0.92, flatShading: true }),
+    );
+    const peakGeo = this.track(new THREE.ConeGeometry(1, 1, 7));
+
+    // Iconic 4-peak Khao Luang Sukhothai Massif & layered ridges far to the West/Northwest
+    const khaoLuangRidges: Array<[number, number, number, number, number, number, boolean]> = [
+      // [x, z, radiusX, height, radiusZ, rotY, isFoothill]
+      [-460, -20, 125, 92, 155, 0.25, false], // Khao Phra Mae Ya / Main central dome
+      [-480, -135, 115, 106, 130, 0.55, false], // Khao Narai / Highest Khao Luang crest
+      [-455, -245, 110, 86, 125, 0.15, false], // Khao Phu Kha
+      [-440, 95, 105, 76, 120, 0.4, false], // Khao Chedi southern shoulder
+      [-405, -355, 115, 72, 120, 0.7, false], // NW spur connecting north
+      // Closer misty foothills in front of Khao Luang for depth
+      [-375, -75, 90, 48, 120, 0.35, true],
+      [-385, -195, 95, 52, 115, 0.12, true],
+      [-365, 50, 85, 40, 105, 0.6, true],
+      // Soft distant northern backdrop ridges continuing the Sukhothai skyline
+      [-260, -455, 130, 62, 95, 0.2, false],
+      [-95, -485, 145, 56, 95, 0.45, true],
+      [90, -490, 150, 64, 100, 0.1, false],
+      [285, -460, 135, 54, 95, 0.35, true],
+      [425, -345, 120, 48, 110, 0.5, true],
+    ];
+
+    khaoLuangRidges.forEach(([mx, mz, rx, hy, rz, ry, isFoothill]) => {
+      const m = new THREE.Mesh(peakGeo, isFoothill ? foothillMat : mainMountainMat);
+      m.position.set(mx, hy / 2 - 2, mz);
+      m.scale.set(rx, hy, rz);
+      m.rotation.y = ry;
+      this.scene.add(m);
     });
 
     // Main Campus paved courtyard base
@@ -485,18 +591,28 @@ export class CampusScene {
     const signPostMat = this.track(
       new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 }),
     );
+    const signBackMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x166534, metalness: 0.25, roughness: 0.55 }),
+    );
     const makeRoadSign = (text: string, dir: 'left' | 'right', x: number, z: number) => {
       const g = new THREE.Group();
       const post = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.2, 0.22, 4.5, 6)), signPostMat);
       post.position.y = 2.25;
       const tex = this.track(createHighwaySignTexture(text, dir, maxAniso));
-      const board = new THREE.Mesh(
-        this.track(new THREE.BoxGeometry(10, 2.5, 0.25)),
+      const frame = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(10.2, 2.65, 0.24)),
+        signBackMat,
+      );
+      frame.position.y = 4.5;
+      frame.castShadow = true;
+
+      const frontFace = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(10.0, 2.5)),
         this.track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 })),
       );
-      board.position.y = 4.5;
-      board.castShadow = true;
-      g.add(post, board);
+      frontFace.position.set(0, 4.5, 0.13);
+
+      g.add(post, frame, frontFace);
       g.position.set(x, 0, z);
       this.scene.add(g);
     };
@@ -646,8 +762,8 @@ export class CampusScene {
       [24, -64],
       [24, -84],
       [-32, 70],
-      [24, 78],
-      [38, 78],
+      [24, 78.5],
+      [43, 78.5],
       [-32, 18],
       [-32, -15],
     ];
@@ -711,7 +827,8 @@ export class CampusScene {
     const lightHubs: Array<[number, number, number]> = [
       [-2, 108, 48], // Main Gate & Guardhouse
       [-30, 88, 45], // Plaza Q
-      [28, 70, 52], // Admin M
+      [30, 70, 58], // Admin M Twin & SOJ
+      [32, 29, 56], // Football Field R floodlight
       [-35, 50, 50], // Hall L
       [32, -16, 55], // Dome O
       [-35, -32, 48], // Workshops G/H
@@ -864,6 +981,149 @@ export class CampusScene {
     }
   }
 
+  private buildFootballMatch() {
+    // Low-poly 5v5 football match on Field R (center [32, 0, 29], pitch Y = 0.28)
+    const pitchY = 0.28;
+    const redJerseyMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6, flatShading: true }),
+    );
+    const blueJerseyMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.6, flatShading: true }),
+    );
+    const redGkMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.55, flatShading: true }),
+    );
+    const blueGkMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.55, flatShading: true }),
+    );
+    const shortsWhiteMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7, flatShading: true }),
+    );
+    const skinMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.7, flatShading: true }),
+    );
+    const hairMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, flatShading: true }),
+    );
+
+    const torsoGeo = this.track(new THREE.BoxGeometry(0.46, 0.56, 0.26));
+    const shortsGeo = this.track(new THREE.BoxGeometry(0.42, 0.24, 0.25));
+    const headGeo = this.track(new THREE.SphereGeometry(0.18, 8, 8));
+    const hairGeo = this.track(new THREE.SphereGeometry(0.19, 8, 6));
+    const limbGeo = this.track(new THREE.BoxGeometry(0.14, 0.52, 0.14));
+    const legGeo = this.track(new THREE.BoxGeometry(0.16, 0.62, 0.16));
+
+    const playerConfigs: Array<{
+      team: 'red' | 'blue';
+      role: 'gk' | 'outfield';
+      homeX: number;
+      homeZ: number;
+    }> = [
+      // Red team (defending South goal Z=50, attacking North Z=8)
+      { team: 'red', role: 'gk', homeX: 32, homeZ: 49.4 },
+      { team: 'red', role: 'outfield', homeX: 24, homeZ: 39 },
+      { team: 'red', role: 'outfield', homeX: 40, homeZ: 39 },
+      { team: 'red', role: 'outfield', homeX: 27, homeZ: 28 },
+      { team: 'red', role: 'outfield', homeX: 37, homeZ: 24 },
+      // Blue team (defending North goal Z=8, attacking South Z=50)
+      { team: 'blue', role: 'gk', homeX: 32, homeZ: 8.6 },
+      { team: 'blue', role: 'outfield', homeX: 24, homeZ: 19 },
+      { team: 'blue', role: 'outfield', homeX: 40, homeZ: 19 },
+      { team: 'blue', role: 'outfield', homeX: 27, homeZ: 31 },
+      { team: 'blue', role: 'outfield', homeX: 37, homeZ: 35 },
+    ];
+
+    playerConfigs.forEach((cfg, i) => {
+      const group = new THREE.Group();
+      const jerseyMat =
+        cfg.role === 'gk'
+          ? cfg.team === 'red'
+            ? redGkMat
+            : blueGkMat
+          : cfg.team === 'red'
+            ? redJerseyMat
+            : blueJerseyMat;
+
+      const torso = new THREE.Mesh(torsoGeo, jerseyMat);
+      torso.position.y = 1.02;
+      torso.castShadow = true;
+
+      const shorts = new THREE.Mesh(shortsGeo, shortsWhiteMat);
+      shorts.position.y = 0.68;
+
+      const head = new THREE.Mesh(headGeo, skinMat);
+      head.position.y = 1.48;
+      head.castShadow = true;
+
+      const hair = new THREE.Mesh(hairGeo, hairMat);
+      hair.position.set(0, 1.52, -0.02);
+      hair.scale.set(1, 0.8, 1);
+
+      const legL = new THREE.Group();
+      legL.position.set(-0.11, 0.62, 0);
+      const legLMesh = new THREE.Mesh(legGeo, skinMat);
+      legLMesh.position.y = -0.31;
+      legLMesh.castShadow = true;
+      legL.add(legLMesh);
+
+      const legR = new THREE.Group();
+      legR.position.set(0.11, 0.62, 0);
+      const legRMesh = new THREE.Mesh(legGeo, skinMat);
+      legRMesh.position.y = -0.31;
+      legRMesh.castShadow = true;
+      legR.add(legRMesh);
+
+      const armL = new THREE.Group();
+      armL.position.set(-0.31, 1.24, 0);
+      const armLMesh = new THREE.Mesh(limbGeo, jerseyMat);
+      armLMesh.position.y = -0.24;
+      armL.add(armLMesh);
+
+      const armR = new THREE.Group();
+      armR.position.set(0.31, 1.24, 0);
+      const armRMesh = new THREE.Mesh(limbGeo, jerseyMat);
+      armRMesh.position.y = -0.24;
+      armR.add(armRMesh);
+
+      group.add(torso, shorts, head, hair, legL, legR, armL, armR);
+      group.position.set(cfg.homeX, pitchY, cfg.homeZ);
+      this.scene.add(group);
+
+      this.footballPlayers.push({
+        group,
+        legL,
+        legR,
+        armL,
+        armR,
+        team: cfg.team,
+        role: cfg.role,
+        x: cfg.homeX,
+        z: cfg.homeZ,
+        vx: 0,
+        vz: 0,
+        homeX: cfg.homeX,
+        homeZ: cfg.homeZ,
+        angle: cfg.team === 'red' ? Math.PI : 0,
+        stridePhase: i * 1.3,
+      });
+    });
+
+    // Low-poly white & black-accent soccer ball
+    const ballGeo = this.track(new THREE.IcosahedronGeometry(0.32, 1));
+    const ballMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.35,
+        metalness: 0.05,
+        flatShading: true,
+      }),
+    );
+    this.soccerBall = new THREE.Mesh(ballGeo, ballMat);
+    this.soccerBall.position.copy(this.ballPos);
+    this.soccerBall.castShadow = true;
+    this.scene.add(this.soccerBall);
+  }
+
   public setTimeOfDay(hours: number) {
     this.targetTimeOfDay = THREE.MathUtils.clamp(hours, 0, 24);
   }
@@ -918,7 +1178,7 @@ export class CampusScene {
     (this.scene.background as THREE.Color).copy(_skyColorCurrent);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(_skyColorCurrent);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.0016, 0.0024, nightFactor);
+      this.scene.fog.density = THREE.MathUtils.lerp(0.00108, 0.00185, nightFactor);
     }
 
     // Light colors & intensities
@@ -1219,7 +1479,166 @@ export class CampusScene {
       }
     }
 
+    // Animate 5v5 Football Match on Field R (center [32, 0, 29])
+    if (this.footballPlayers.length > 0 && this.soccerBall) {
+      const pitchY = 0.28;
+      const minX = 16.5;
+      const maxX = 47.5;
+      const minZ = 8.4;
+      const maxZ = 49.6;
+
+      this.ballKickCooldown = Math.max(0, this.ballKickCooldown - delta);
+
+      // Update soccer ball physics (ground friction + gravity bounce)
+      this.ballPos.x += this.ballVel.x * delta;
+      this.ballPos.z += this.ballVel.z * delta;
+      this.ballVel.y -= 18.0 * delta;
+      this.ballPos.y += this.ballVel.y * delta;
+
+      if (this.ballPos.y < pitchY + 0.32) {
+        this.ballPos.y = pitchY + 0.32;
+        this.ballVel.y = Math.abs(this.ballVel.y) > 1.2 ? -this.ballVel.y * 0.52 : 0;
+      }
+
+      const grassDrag = Math.pow(0.42, delta);
+      this.ballVel.x *= grassDrag;
+      this.ballVel.z *= grassDrag;
+
+      // Keep ball strictly inside touchlines & goal lines
+      if (this.ballPos.x < minX) {
+        this.ballPos.x = minX;
+        this.ballVel.x = Math.abs(this.ballVel.x) * 0.75 + 1.5;
+      } else if (this.ballPos.x > maxX) {
+        this.ballPos.x = maxX;
+        this.ballVel.x = -Math.abs(this.ballVel.x) * 0.75 - 1.5;
+      }
+      if (this.ballPos.z < minZ) {
+        this.ballPos.z = minZ;
+        this.ballVel.z = Math.abs(this.ballVel.z) * 0.75 + 2.0;
+      } else if (this.ballPos.z > maxZ) {
+        this.ballPos.z = maxZ;
+        this.ballVel.z = -Math.abs(this.ballVel.z) * 0.75 - 2.0;
+      }
+
+      this.soccerBall.position.copy(this.ballPos);
+      this.soccerBall.rotation.x += this.ballVel.z * delta * 1.4;
+      this.soccerBall.rotation.z -= this.ballVel.x * delta * 1.4;
+
+      // Pick 1 closest outfield chaser per team
+      let redChaser: FootballPlayer | null = null;
+      let blueChaser: FootballPlayer | null = null;
+      let bestRedDist = Infinity;
+      let bestBlueDist = Infinity;
+
+      for (const p of this.footballPlayers) {
+        if (p.role === 'gk') continue;
+        const d2 = (p.x - this.ballPos.x) ** 2 + (p.z - this.ballPos.z) ** 2;
+        if (p.team === 'red' && d2 < bestRedDist) {
+          bestRedDist = d2;
+          redChaser = p;
+        } else if (p.team === 'blue' && d2 < bestBlueDist) {
+          bestBlueDist = d2;
+          blueChaser = p;
+        }
+      }
+
+      for (let i = 0; i < this.footballPlayers.length; i++) {
+        const p = this.footballPlayers[i];
+        let targetX = p.homeX;
+        let targetZ = p.homeZ;
+        let maxSpeed = 4.6;
+
+        if (p.role === 'gk') {
+          targetX = THREE.MathUtils.clamp(this.ballPos.x, 29.0, 35.0);
+          targetZ = p.homeZ;
+          maxSpeed = 5.2;
+        } else if (p === redChaser || p === blueChaser) {
+          targetX = this.ballPos.x;
+          targetZ = this.ballPos.z;
+          maxSpeed = 7.6;
+        } else {
+          // Support teammates jog around tactical formation shifted toward ball
+          targetX = THREE.MathUtils.clamp(
+            p.homeX + (this.ballPos.x - 32) * 0.35 + Math.sin(elapsed * 0.9 + p.stridePhase) * 2.2,
+            minX + 1.5,
+            maxX - 1.5,
+          );
+          targetZ = THREE.MathUtils.clamp(
+            p.homeZ + (this.ballPos.z - 29) * 0.32 + Math.cos(elapsed * 0.8 + p.stridePhase) * 2.5,
+            minZ + 2.5,
+            maxZ - 2.5,
+          );
+        }
+
+        const dx = targetX - p.x;
+        const dz = targetZ - p.z;
+        const dist = Math.hypot(dx, dz);
+
+        const desiredVx = dist > 0.25 ? (dx / dist) * Math.min(maxSpeed, dist * 3.5) : 0;
+        const desiredVz = dist > 0.25 ? (dz / dist) * Math.min(maxSpeed, dist * 3.5) : 0;
+        p.vx = THREE.MathUtils.damp(p.vx, desiredVx, 6.5, delta);
+        p.vz = THREE.MathUtils.damp(p.vz, desiredVz, 6.5, delta);
+
+        p.x = THREE.MathUtils.clamp(p.x + p.vx * delta, minX, maxX);
+        p.z = THREE.MathUtils.clamp(p.z + p.vz * delta, minZ, maxZ);
+
+        const speed = Math.hypot(p.vx, p.vz);
+        if (speed > 0.3) {
+          const targetAngle = Math.atan2(p.vx, p.vz);
+          const diff = Math.atan2(Math.sin(targetAngle - p.angle), Math.cos(targetAngle - p.angle));
+          p.angle += diff * Math.min(1, delta * 9);
+        } else if (p.role === 'gk') {
+          const lookBall = Math.atan2(this.ballPos.x - p.x, this.ballPos.z - p.z);
+          p.angle = lookBall;
+        }
+
+        // Kick / pass logic when player reaches the ball
+        const distToBall = Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z);
+        if (this.ballKickCooldown <= 0 && distToBall < (p.role === 'gk' ? 2.1 : 1.35)) {
+          this.ballKickCooldown = 0.42;
+          let kickTargetX = 32 + (Math.random() - 0.5) * 14;
+          let kickTargetZ = p.team === 'red' ? 9.5 + Math.random() * 14 : 48.5 - Math.random() * 14;
+
+          if (p.role === 'outfield' && Math.random() < 0.6) {
+            const mates = this.footballPlayers.filter(
+              (m) => m !== p && m.team === p.team && m.role === 'outfield',
+            );
+            const mate = mates[Math.floor(Math.random() * mates.length)];
+            if (mate) {
+              kickTargetX = mate.x + (Math.random() - 0.5) * 3;
+              kickTargetZ = mate.z + (p.team === 'red' ? -4 : 4);
+            }
+          } else if (p.role === 'outfield') {
+            // Shoot toward opponent goal!
+            kickTargetX = 32 + (Math.random() - 0.5) * 5.2;
+            kickTargetZ = p.team === 'red' ? 8.4 : 49.6;
+          }
+
+          const kx = kickTargetX - this.ballPos.x;
+          const kz = kickTargetZ - this.ballPos.z;
+          const kLen = Math.max(0.1, Math.hypot(kx, kz));
+          const kickPower = p.role === 'gk' ? 14.5 : 10.5 + Math.random() * 4.5;
+          this.ballVel.x = (kx / kLen) * kickPower;
+          this.ballVel.z = (kz / kLen) * kickPower;
+          this.ballVel.y = 3.2 + Math.random() * 2.8;
+        }
+
+        // Stride leg/arm swing & vertical run bounce
+        p.stridePhase += delta * (2.5 + speed * 2.2);
+        const swing = Math.min(1, speed / 4.5) * 0.72 * Math.sin(p.stridePhase);
+        p.legL.rotation.x = swing;
+        p.legR.rotation.x = -swing;
+        p.armL.rotation.x = -swing * 0.85;
+        p.armR.rotation.x = swing * 0.85;
+
+        const bounce = Math.min(1, speed / 5.0) * Math.abs(Math.sin(p.stridePhase)) * 0.09;
+        p.group.position.set(p.x, pitchY + bounce, p.z);
+        p.group.rotation.y = p.angle;
+      }
+    }
+
     this.controls.update();
+    this.updateCompassHeading();
     this.renderer.render(this.scene, this.camera);
     this.updateProjectedLabels();
 

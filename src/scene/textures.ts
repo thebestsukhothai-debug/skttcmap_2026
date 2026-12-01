@@ -140,35 +140,92 @@ export function createHighwayTexture(maxAnisotropy: number): THREE.CanvasTexture
 
 export function createCollegeSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
+  canvas.width = 1280;
+  canvas.height = 320;
   const ctx = canvas.getContext('2d')!;
 
-  // Rich navy/gold plaque matching Thai technical college signboard
-  const grad = ctx.createLinearGradient(0, 0, 1024, 256);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.5, '#1e3a8a');
-  grad.addColorStop(1, '#0f172a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const drawSign = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Gold border frame
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+    // Rich maroon / burgundy background (สีเลือดหมู)
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    grad.addColorStop(0, '#500717');
+    grad.addColorStop(0.5, '#7a0f26');
+    grad.addColorStop(1, '#4a0514');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Title text
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 74px "Prompt", "Sarabun", sans-serif';
-  ctx.fillText('วิทยาลัยเทคนิคสุโขทัย', canvas.width / 2, 106);
+    // Gold double border frame
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(26, 26, canvas.width - 52, canvas.height - 52);
 
-  ctx.fillStyle = '#fde047';
-  ctx.font = '600 30px "Prompt", "Sarabun", sans-serif';
-  ctx.fillText('SUKHOTHAI TECHNICAL COLLEGE', canvas.width / 2, 178);
+    const maxTextWidth = canvas.width - 200;
 
-  return finalizeTexture(canvas, maxAnisotropy);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    const drawCenteredLeft = (text: string, cy: number) => {
+      const w = ctx.measureText(text).width;
+      const x = Math.round((canvas.width - w) / 2);
+      ctx.fillText(text, x, cy);
+    };
+
+    // Main Title centered horizontally on the signboard
+    let titleFontSize = 76;
+    ctx.font = `700 ${titleFontSize}px "Prompt", "Sarabun", sans-serif`;
+    while (ctx.measureText('วิทยาลัยเทคนิคสุโขทัย').width > maxTextWidth && titleFontSize > 40) {
+      titleFontSize -= 2;
+      ctx.font = `700 ${titleFontSize}px "Prompt", "Sarabun", sans-serif`;
+    }
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#ffffff';
+    drawCenteredLeft('วิทยาลัยเทคนิคสุโขทัย', 114);
+
+    // Subtitle: OVEC Thailand
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 2;
+    let subFontSize = 32;
+    ctx.font = `600 ${subFontSize}px "Prompt", "Sarabun", sans-serif`;
+    while (
+      ctx.measureText('สำนักงานคณะกรรมการการอาชีวศึกษา').width > maxTextWidth &&
+      subFontSize > 20
+    ) {
+      subFontSize -= 1;
+      ctx.font = `600 ${subFontSize}px "Prompt", "Sarabun", sans-serif`;
+    }
+    ctx.fillStyle = '#fde047';
+    drawCenteredLeft('สำนักงานคณะกรรมการการอาชีวศึกษา', 188);
+
+    // English subtitle
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = '600 24px "Prompt", "Sarabun", sans-serif';
+    drawCenteredLeft('SUKHOTHAI TECHNICAL COLLEGE', 238);
+  };
+
+  drawSign();
+  const tex = finalizeTexture(canvas, maxAnisotropy);
+
+  if (typeof document !== 'undefined' && document.fonts) {
+    void Promise.all([
+      document.fonts.load('700 76px "Prompt"').catch(() => []),
+      document.fonts.load('600 32px "Prompt"').catch(() => []),
+      document.fonts.ready,
+    ]).then(() => {
+      drawSign();
+      tex.needsUpdate = true;
+    });
+  }
+
+  return tex;
 }
 
 export function createHighwaySignTexture(
@@ -177,26 +234,52 @@ export function createHighwaySignTexture(
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 160;
+  canvas.width = 1024;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#15803d';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 42px "Prompt", "Sarabun", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
   const label = arrowDir === 'left' ? `◀  ${text}` : `${text}  ▶`;
-  ctx.fillText(label, canvas.width / 2, canvas.height / 2);
 
-  return finalizeTexture(canvas, maxAnisotropy);
+  const drawRoadSign = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+
+    const maxTextWidth = canvas.width - 110;
+    let fontSize = 58;
+    ctx.font = `700 ${fontSize}px "Prompt", "Sarabun", sans-serif`;
+    while (ctx.measureText(label).width > maxTextWidth && fontSize > 28) {
+      fontSize -= 2;
+      ctx.font = `700 ${fontSize}px "Prompt", "Sarabun", sans-serif`;
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const w = ctx.measureText(label).width;
+    const x = Math.round((canvas.width - w) / 2);
+    ctx.fillText(label, x, canvas.height / 2);
+  };
+
+  drawRoadSign();
+  const tex = finalizeTexture(canvas, maxAnisotropy);
+
+  if (typeof document !== 'undefined' && document.fonts) {
+    void Promise.all([
+      document.fonts.load('700 58px "Prompt"').catch(() => []),
+      document.fonts.ready,
+    ]).then(() => {
+      drawRoadSign();
+      tex.needsUpdate = true;
+    });
+  }
+
+  return tex;
 }
 
 export function createLightPoolTexture(): THREE.CanvasTexture {
@@ -302,3 +385,78 @@ export function createSolarPanelTexture(maxAnisotropy: number): THREE.CanvasText
   return tex;
 }
 
+export function createRicePaddyTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Soft pastel/sage Sukhothai rice-paddy base (gentle, not dark or overly saturated)
+  ctx.fillStyle = '#b6dfa0';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Patchwork of rice paddy plots (แปลงนา) with subtle varied soft greens
+  const plots: Array<[number, number, number, number, string]> = [
+    [0, 0, 170, 140, '#b9e2a4'],
+    [170, 0, 180, 140, '#a8d592'],
+    [350, 0, 162, 140, '#c3e7ad'],
+    [0, 140, 130, 165, '#add996'],
+    [130, 140, 220, 165, '#c6e9b2'],
+    [350, 140, 162, 165, '#b2dd9c'],
+    [0, 305, 195, 207, '#c0e5aa'],
+    [195, 305, 155, 207, '#a7d490'],
+    [350, 305, 162, 207, '#b8e0a1'],
+  ];
+
+  plots.forEach(([px, py, pw, ph, color], idx) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(px, py, pw, ph);
+
+    // Subtle sunlit rice-crop rows inside each plot
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    const horizontal = idx % 2 === 0;
+    if (horizontal) {
+      for (let y = py + 8; y < py + ph - 4; y += 12) {
+        ctx.fillRect(px + 6, y, pw - 12, 2);
+      }
+    } else {
+      for (let x = px + 8; x < px + pw - 4; x += 12) {
+        ctx.fillRect(x, py + 6, 2, ph - 12);
+      }
+    }
+  });
+
+  // Subtle thin irrigation canal (คูน้ำเล็ก)
+  ctx.fillStyle = 'rgba(147, 197, 253, 0.55)';
+  ctx.fillRect(347, 0, 6, 512);
+
+  // Soft natural earthen rice-field bunds (คันนา)
+  ctx.strokeStyle = '#c8c39b';
+  ctx.lineWidth = 4;
+  [140, 305].forEach((y) => {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
+    ctx.stroke();
+  });
+  [170, 350].forEach((x) => {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 140);
+    ctx.stroke();
+  });
+  ctx.beginPath();
+  ctx.moveTo(130, 140);
+  ctx.lineTo(130, 305);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(195, 305);
+  ctx.lineTo(195, 512);
+  ctx.stroke();
+
+  const tex = finalizeTexture(canvas, maxAnisotropy);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  return tex;
+}
