@@ -34,6 +34,27 @@ interface HighwayCar {
   dir: 1 | -1;
 }
 
+interface PondFish {
+  group: THREE.Group;
+  tailPivot: THREE.Group;
+  ripple: THREE.Mesh;
+  rippleMat: THREE.MeshBasicMaterial;
+  pondCenterX: number;
+  pondCenterZ: number;
+  halfW: number;
+  halfD: number;
+  state: 'hidden' | 'swimming';
+  timer: number;
+  duration: number;
+  x: number;
+  z: number;
+  angle: number;
+  turnRate: number;
+  speed: number;
+  phase: number;
+  rippleProgress: number;
+}
+
 // Reusable scratch math objects (zero GC in render loop)
 const _vec3 = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
@@ -77,6 +98,7 @@ export class CampusScene {
 
   private builtAssets!: BuiltCampusAssets;
   private cars: HighwayCar[] = [];
+  private pondFish: PondFish[] = [];
   private frontPondMesh!: THREE.Mesh;
 
   private raycaster = new THREE.Raycaster();
@@ -197,6 +219,7 @@ export class CampusScene {
     this.buildTrees();
     this.buildStreetLamps();
     this.buildHighwayCars();
+    this.buildPondFish();
 
     this.applyAtmosphere(this.currentTimeOfDay);
 
@@ -750,6 +773,97 @@ export class CampusScene {
     }
   }
 
+  private buildPondFish() {
+    const bodyGeo = this.track(new THREE.OctahedronGeometry(0.45, 0));
+    bodyGeo.scale(0.62, 0.72, 1.55);
+
+    const dorsalGeo = this.track(new THREE.ConeGeometry(0.18, 0.35, 4));
+    const tailGeo = this.track(new THREE.ConeGeometry(0.28, 0.45, 4));
+    tailGeo.rotateX(Math.PI / 2);
+    tailGeo.scale(0.38, 1.0, 1.0);
+    tailGeo.translate(0, 0, -0.22);
+
+    const rippleGeo = this.track(new THREE.RingGeometry(0.32, 0.48, 14));
+    rippleGeo.rotateX(-Math.PI / 2);
+
+    const fishColors = [0xfb923c, 0xef4444, 0xfacc15, 0xf8fafc, 0x38bdf8];
+
+    const ponds = [
+      // Central Lagoon (X=1, Z=-73, W=32, D=44)
+      { centerX: 1, centerZ: -73, halfW: 12.5, halfD: 18.5, count: 9 },
+      // Front Pond (X=32, Z=95, W=45.5, D=19.5)
+      { centerX: 32, centerZ: 95, halfW: 19.0, halfD: 7.2, count: 6 },
+    ];
+
+    let idx = 0;
+    for (const pond of ponds) {
+      for (let i = 0; i < pond.count; i++) {
+        const fishMat = this.track(
+          new THREE.MeshStandardMaterial({
+            color: fishColors[idx % fishColors.length],
+            roughness: 0.35,
+            metalness: 0.1,
+            flatShading: true,
+          }),
+        );
+
+        const group = new THREE.Group();
+        const body = new THREE.Mesh(bodyGeo, fishMat);
+        const dorsal = new THREE.Mesh(dorsalGeo, fishMat);
+        dorsal.position.set(0, 0.34, -0.05);
+
+        const tailPivot = new THREE.Group();
+        tailPivot.position.set(0, 0, -0.58);
+        const tail = new THREE.Mesh(tailGeo, fishMat);
+        tailPivot.add(tail);
+
+        group.add(body, dorsal, tailPivot);
+        group.visible = false;
+        this.scene.add(group);
+
+        const rippleMat = this.track(
+          new THREE.MeshBasicMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+          }),
+        );
+        const ripple = new THREE.Mesh(rippleGeo, rippleMat);
+        ripple.visible = false;
+        this.scene.add(ripple);
+
+        const startSwimming = idx % 3 === 0;
+        const duration = 3.5 + Math.random() * 4.5;
+        const x = pond.centerX + (Math.random() * 2 - 1) * pond.halfW;
+        const z = pond.centerZ + (Math.random() * 2 - 1) * pond.halfD;
+
+        this.pondFish.push({
+          group,
+          tailPivot,
+          ripple,
+          rippleMat,
+          pondCenterX: pond.centerX,
+          pondCenterZ: pond.centerZ,
+          halfW: pond.halfW,
+          halfD: pond.halfD,
+          state: startSwimming ? 'swimming' : 'hidden',
+          timer: startSwimming ? duration * Math.random() : 1.0 + Math.random() * 5.5,
+          duration,
+          x,
+          z,
+          angle: Math.random() * Math.PI * 2,
+          turnRate: (Math.random() - 0.5) * 0.9,
+          speed: 2.2 + Math.random() * 1.8,
+          phase: Math.random() * Math.PI * 2,
+          rippleProgress: Math.random(),
+        });
+
+        idx++;
+      }
+    }
+  }
+
   public setTimeOfDay(hours: number) {
     this.targetTimeOfDay = THREE.MathUtils.clamp(hours, 0, 24);
   }
@@ -1044,6 +1158,66 @@ export class CampusScene {
     this.builtAssets.waterMeshes.forEach((wm) => {
       wm.position.y = 0.38 + Math.cos(elapsed * 1.6) * 0.03;
     });
+
+    // Intermittent random swimming fish in both ponds
+    for (const f of this.pondFish) {
+      f.timer -= delta;
+      if (f.state === 'hidden') {
+        if (f.timer <= 0) {
+          f.state = 'swimming';
+          f.duration = 3.5 + Math.random() * 5.0;
+          f.timer = f.duration;
+          f.x = f.pondCenterX + (Math.random() * 2 - 1) * (f.halfW * 0.8);
+          f.z = f.pondCenterZ + (Math.random() * 2 - 1) * (f.halfD * 0.8);
+          f.angle = Math.random() * Math.PI * 2;
+          f.turnRate = (Math.random() - 0.5) * 1.1;
+          f.speed = 2.1 + Math.random() * 1.9;
+          f.rippleProgress = 0;
+          f.group.visible = true;
+          f.ripple.visible = true;
+        }
+      } else {
+        if (f.timer <= 0) {
+          f.state = 'hidden';
+          f.timer = 2.0 + Math.random() * 6.5;
+          f.group.visible = false;
+          f.ripple.visible = false;
+        } else {
+          // Random slight meander & gentle boundary steering inside pond
+          f.angle += f.turnRate * delta;
+          if (Math.random() < delta * 0.6) {
+            f.turnRate = (Math.random() - 0.5) * 1.2;
+          }
+          f.x += Math.sin(f.angle) * f.speed * delta;
+          f.z += Math.cos(f.angle) * f.speed * delta;
+
+          const dx = f.x - f.pondCenterX;
+          const dz = f.z - f.pondCenterZ;
+          if (Math.abs(dx) > f.halfW || Math.abs(dz) > f.halfD) {
+            const backAngle = Math.atan2(-dx, -dz);
+            f.angle = backAngle + (Math.random() - 0.5) * 0.5;
+            f.x = THREE.MathUtils.clamp(f.x, f.pondCenterX - f.halfW, f.pondCenterX + f.halfW);
+            f.z = THREE.MathUtils.clamp(f.z, f.pondCenterZ - f.halfD, f.pondCenterZ + f.halfD);
+          }
+
+          // Smooth surface rise & dive envelope
+          const progress = 1 - f.timer / f.duration;
+          const envelope = Math.min(1, Math.min(progress * 5, (1 - progress) * 5));
+          const y = 0.08 + envelope * 0.36 + Math.sin(elapsed * 5 + f.phase) * 0.03;
+
+          f.group.position.set(f.x, y, f.z);
+          f.group.rotation.y = f.angle;
+          f.tailPivot.rotation.y = Math.sin(elapsed * 14 + f.phase) * 0.45;
+
+          // Expanding surface ripple ring
+          f.rippleProgress = (f.rippleProgress + delta * 0.85) % 1;
+          const rScale = 0.8 + f.rippleProgress * 2.2;
+          f.ripple.position.set(f.x, 0.42, f.z);
+          f.ripple.scale.setScalar(rScale);
+          f.rippleMat.opacity = (1 - f.rippleProgress) * 0.55 * envelope;
+        }
+      }
+    }
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
