@@ -627,10 +627,6 @@ export class CampusScene {
       [38, 78],
       [-32, 18],
       [-32, -15],
-      [12, 122],
-      [-18, 122],
-      [42, 122],
-      [-48, 122],
     ];
 
     const count = lampCoords.length;
