@@ -1,0 +1,1084 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  CAMPUS_BUILDINGS,
+  CAMPUS_OVERVIEW_CAMERA,
+  CampusBuilding,
+} from '../data/campusData';
+import { buildAllCampusBuildings, BuiltCampusAssets } from './buildingBuilder';
+import {
+  createHighwaySignTexture,
+  createHighwayTexture,
+  createLightPoolTexture,
+} from './textures';
+
+export interface ProjectedLabel {
+  id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  distance: number;
+}
+
+export interface CampusSceneCallbacks {
+  onSelectBuilding: (id: string | null) => void;
+  onHoverBuilding: (id: string | null) => void;
+  onUpdateLabels: (labels: ProjectedLabel[]) => void;
+  onContextLost?: (lost: boolean) => void;
+}
+
+interface HighwayCar {
+  group: THREE.Group;
+  speed: number;
+  dir: 1 | -1;
+}
+
+// Reusable scratch math objects (zero GC in render loop)
+const _vec3 = new THREE.Vector3();
+const _camTargetPos = new THREE.Vector3();
+const _camTargetLook = new THREE.Vector3();
+const _skyColorDay = new THREE.Color('#87ceeb');
+const _skyColorSunset = new THREE.Color('#fb923c');
+const _skyColorNight = new THREE.Color('#0b132b');
+const _skyColorCurrent = new THREE.Color();
+const _sunColorDay = new THREE.Color('#fffbeb');
+const _sunColorSunset = new THREE.Color('#ff7b54');
+const _sunColorNight = new THREE.Color('#93c5fd');
+const _sunColorCurrent = new THREE.Color();
+const _hemiSkyDay = new THREE.Color('#bae6fd');
+const _hemiSkyNight = new THREE.Color('#1e293b');
+const _hemiSkyCurrent = new THREE.Color();
+const _hemiGroundDay = new THREE.Color('#4d7c0f');
+const _hemiGroundNight = new THREE.Color('#0f172a');
+const _hemiGroundCurrent = new THREE.Color();
+
+export class CampusScene {
+  private container: HTMLElement;
+  private callbacks: CampusSceneCallbacks;
+  private isSoftwareGl = false;
+  private hasWebGL = false;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private controls!: OrbitControls;
+  private clock = new THREE.Clock();
+
+  private sunLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private nightPointLights: THREE.PointLight[] = [];
+  private lampBulbMat!: THREE.MeshStandardMaterial;
+  private lightPoolMat!: THREE.MeshBasicMaterial;
+  private starsPoints!: THREE.Points;
+  private starMat!: THREE.PointsMaterial;
+  private moonMesh!: THREE.Mesh;
+  private cloudsGroup!: THREE.Group;
+
+  private builtAssets!: BuiltCampusAssets;
+  private cars: HighwayCar[] = [];
+  private frontPondMesh!: THREE.Mesh;
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private pointerDownPos = { x: 0, y: 0 };
+
+  private isFlying = false;
+  private eastGateOpen = false;
+  private targetTimeOfDay = 10.5;
+  private currentTimeOfDay = 10.5;
+  private frameId = 0;
+  private disposed = false;
+
+  private labelSnapshots: ProjectedLabel[] = CAMPUS_BUILDINGS.map((b) => ({
+    id: b.id,
+    x: 0,
+    y: 0,
+    visible: false,
+    distance: 100,
+  }));
+
+  private disposables: Array<{ dispose: () => void }> = [];
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+
+  constructor(container: HTMLElement, callbacks: CampusSceneCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    // Create a single WebGLRenderer (never create a probe canvas or call loseContext())
+    let renderer: THREE.WebGLRenderer | null = null;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'default',
+          failIfMajorPerformanceCaveat: false,
+        });
+      } catch {
+        renderer = null;
+      }
+    }
+
+    if (!renderer) {
+      this.hasWebGL = false;
+      this.callbacks.onContextLost?.(true);
+      return;
+    }
+
+    this.hasWebGL = true;
+    this.renderer = renderer;
+
+    // Detect software WebGL on the active context without extra contexts or loseContext()
+    this.isSoftwareGl = (() => {
+      try {
+        const gl = renderer.getContext();
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#87ceeb');
+    this.scene.fog = new THREE.FogExp2('#87ceeb', 0.0018);
+
+    // Studio environment reflection
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.65;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(45, width / height, 1, 900);
+    this.camera.position.set(...CAMPUS_OVERVIEW_CAMERA.position);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(...CAMPUS_OVERVIEW_CAMERA.target);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.06;
+    this.controls.enableRotate = true;
+    this.controls.enableZoom = true;
+    this.controls.enablePan = true;
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 300;
+    this.controls.maxPolarAngle = Math.PI * 0.455;
+    this.controls.minPolarAngle = 0.15;
+
+    this.controls.addEventListener('start', () => {
+      this.isFlying = false;
+    });
+
+    this.raycaster.layers.set(1);
+
+    this.setupLightsAndSky();
+    this.buildTerrainAndRoads();
+    this.buildBuildings();
+    this.buildTrees();
+    this.buildStreetLamps();
+    this.buildHighwayCars();
+
+    this.applyAtmosphere(this.currentTimeOfDay);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.tick();
+  }
+
+  private track<T extends { dispose: () => void }>(item: T): T {
+    this.disposables.push(item);
+    return item;
+  }
+
+  private setupLightsAndSky() {
+    this.hemiLight = new THREE.HemisphereLight('#bae6fd', '#4d7c0f', 0.85);
+    this.hemiLight.position.set(0, 120, 0);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight('#fffbeb', 1.85);
+    this.sunLight.position.set(90, 140, 80);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 420;
+    const d = 145;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.scene.add(this.sunLight);
+
+    this.fillLight = new THREE.DirectionalLight('#93c5fd', 0.45);
+    this.fillLight.position.set(-90, 60, -80);
+    this.scene.add(this.fillLight);
+
+    // Night sky starfield
+    const starCount = 450;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.42;
+      const r = 340 + Math.random() * 40;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi) + 25;
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = this.track(new THREE.BufferGeometry());
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = this.track(
+      new THREE.PointsMaterial({
+        color: 0xfef9c3,
+        size: 2.2,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    this.starsPoints = new THREE.Points(starGeo, this.starMat);
+    this.scene.add(this.starsPoints);
+
+    // Low-poly moon
+    const moonMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0 }),
+    );
+    this.moonMesh = new THREE.Mesh(this.track(new THREE.IcosahedronGeometry(9, 1)), moonMat);
+    this.moonMesh.position.set(-140, 160, -180);
+    this.scene.add(this.moonMesh);
+
+    // Cute low-poly daytime clouds
+    this.cloudsGroup = new THREE.Group();
+    const cloudMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.9,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    const puffGeo = this.track(new THREE.DodecahedronGeometry(6, 0));
+    const cloudSpecs: Array<[number, number, number, number]> = [
+      [-85, 88, -110, 1.1],
+      [65, 95, -90, 1.3],
+      [-55, 92, 45, 0.95],
+      [95, 85, 70, 1.15],
+      [10, 102, -30, 1.0],
+    ];
+    cloudSpecs.forEach(([cx, cy, cz, sc]) => {
+      const c = new THREE.Group();
+      const p1 = new THREE.Mesh(puffGeo, cloudMat);
+      const p2 = new THREE.Mesh(puffGeo, cloudMat);
+      p2.position.set(6, -1.2, 1);
+      p2.scale.setScalar(0.75);
+      const p3 = new THREE.Mesh(puffGeo, cloudMat);
+      p3.position.set(-6, -1.5, -1);
+      p3.scale.setScalar(0.7);
+      c.add(p1, p2, p3);
+      c.position.set(cx, cy, cz);
+      c.scale.setScalar(sc);
+      this.cloudsGroup.add(c);
+    });
+    this.scene.add(this.cloudsGroup);
+  }
+
+  private buildTerrainAndRoads() {
+    const maxAniso = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+
+    // Extended countryside grass (prevents floating rectangle island)
+    const outerGrass = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(760, 760)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.95 })),
+    );
+    outerGrass.rotation.x = -Math.PI / 2;
+    outerGrass.position.y = -0.18;
+    outerGrass.receiveShadow = true;
+    this.scene.add(outerGrass);
+
+    // Distant low-poly Sukhothai hills on the northern/western horizon
+    const hillMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9, flatShading: true }),
+    );
+    const hillGeo = this.track(new THREE.ConeGeometry(42, 26, 6));
+    const hills: Array<[number, number, number, number]> = [
+      [-190, -210, 1.4, 1.3],
+      [-120, -225, 1.8, 1.5],
+      [-40, -235, 1.3, 1.1],
+      [80, -220, 1.6, 1.4],
+      [180, -205, 1.5, 1.2],
+      [-210, -80, 1.3, 1.1],
+      [-215, 30, 1.4, 1.2],
+    ];
+    hills.forEach(([hx, hz, sx, sy]) => {
+      const hill = new THREE.Mesh(hillGeo, hillMat);
+      hill.position.set(hx, (26 * sy) / 2 - 1, hz);
+      hill.scale.set(sx, sy, sx);
+      hill.rotation.y = hx * 0.1;
+      this.scene.add(hill);
+    });
+
+    // Main Campus paved courtyard base
+    const campusPad = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(138, 0.2, 232)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 })),
+    );
+    campusPad.position.set(0, -0.05, -2);
+    campusPad.receiveShadow = true;
+    this.scene.add(campusPad);
+
+    // Road material
+    const roadMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        roughness: 0.85,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+
+    const addRoad = (x: number, z: number, w: number, d: number) => {
+      const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(w, d)), roadMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, 0.08, z);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    };
+
+    // Internal Road Network (matching Image 1)
+    addRoad(-2, 32, 7.5, 168); // Central Main Avenue (Gate Z=116 up to Lagoon Z=-52)
+    addRoad(-20, -82, 4.5, 70); // West Lagoon road
+    addRoad(22, -82, 4.5, 70); // East Lagoon road
+    addRoad(-51, -24, 4.5, 178); // West internal road
+    addRoad(59, 8, 4.8, 228); // East perimeter road extending down to South highway
+    addRoad(1, -117, 114, 4.5); // North perimeter road
+
+    // East-West Cross Roads
+    addRoad(-28, 72, 52, 4.5); // Between Q and L
+    addRoad(31, 80, 58, 4.5); // Between Front Pond and M
+    addRoad(31, 61, 58, 4.5); // Between M and Football Field R
+    addRoad(-28, 20, 52, 4.5); // Between K/N and J/S
+    addRoad(-28, -13, 52, 4.5); // Between I/S and H/Supply
+    addRoad(0, -47, 118, 5.2); // Main E-W Cross Road south of Lagoon
+
+    // Campus Front Boundary Wall (South side at Z=113, main gate at center, event-only sliding gate at X=59)
+    const wallMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }),
+    );
+    const wallCapMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 }),
+    );
+    // West front wall
+    const wallW = new THREE.Mesh(this.track(new THREE.BoxGeometry(58, 2.0, 0.7)), wallMat);
+    wallW.position.set(-39, 1.0, 113);
+    wallW.castShadow = true;
+    const wallWCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(58.4, 0.35, 0.9)), wallCapMat);
+    wallWCap.position.set(-39, 2.1, 113);
+    // East front wall (between main gate X=6 and sliding gate post X=55)
+    const wallE = new THREE.Mesh(this.track(new THREE.BoxGeometry(49, 2.0, 0.7)), wallMat);
+    wallE.position.set(30.5, 1.0, 113);
+    wallE.castShadow = true;
+    const wallECap = new THREE.Mesh(this.track(new THREE.BoxGeometry(49.4, 0.35, 0.9)), wallCapMat);
+    wallECap.position.set(30.5, 2.1, 113);
+    // East corner wall segment beyond the sliding gate (X=63 to X=69)
+    const wallECorner = new THREE.Mesh(this.track(new THREE.BoxGeometry(6, 2.0, 0.7)), wallMat);
+    wallECorner.position.set(66, 1.0, 113);
+    wallECorner.castShadow = true;
+    const wallECornerCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(6.4, 0.35, 0.9)), wallCapMat);
+    wallECornerCap.position.set(66, 2.1, 113);
+    this.scene.add(wallW, wallWCap, wallE, wallECap, wallECorner, wallECornerCap);
+
+    // Front South-East Pond (to the right of main entrance, matching Image 1)
+    const pondCurb = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(48, 0.35, 22)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 })),
+    );
+    pondCurb.position.set(32, 0.16, 95);
+    pondCurb.receiveShadow = true;
+
+    const frontWater = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(45.5, 19.5, 10, 6)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          roughness: 0.18,
+          metalness: 0.25,
+          flatShading: true,
+        }),
+      ),
+    );
+    frontWater.rotation.x = -Math.PI / 2;
+    frontWater.position.set(32, 0.38, 95);
+    frontWater.receiveShadow = true;
+    this.frontPondMesh = frontWater;
+    this.scene.add(pondCurb, frontWater);
+
+    // Main Highway at South (Z = 125)
+    const highwayTex = this.track(createHighwayTexture(maxAniso));
+    const highway = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(360, 15)),
+      this.track(
+        new THREE.MeshStandardMaterial({
+          map: highwayTex,
+          roughness: 0.85,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        }),
+      ),
+    );
+    highway.rotation.x = -Math.PI / 2;
+    highway.position.set(0, 0.1, 125);
+    highway.receiveShadow = true;
+    this.scene.add(highway);
+
+    // Entrance apron connecting highway to main gate
+    addRoad(-2, 116, 12, 8);
+
+    // Highway directional signs ("ไป อุทยานประวัติศาสตร์สุโขทัย" / "เข้า เมืองสุโขทัย")
+    const signPostMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 }),
+    );
+    const makeRoadSign = (text: string, dir: 'left' | 'right', x: number, z: number) => {
+      const g = new THREE.Group();
+      const post = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.2, 0.22, 4.5, 6)), signPostMat);
+      post.position.y = 2.25;
+      const tex = this.track(createHighwaySignTexture(text, dir, maxAniso));
+      const board = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(10, 2.5, 0.25)),
+        this.track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 })),
+      );
+      board.position.y = 4.5;
+      board.castShadow = true;
+      g.add(post, board);
+      g.position.set(x, 0, z);
+      this.scene.add(g);
+    };
+    makeRoadSign('ไป อุทยานประวัติศาสตร์สุโขทัย', 'left', -45, 134);
+    makeRoadSign('เข้า เมืองสุโขทัย', 'right', 45, 134);
+  }
+
+  private buildBuildings() {
+    const maxAniso = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+    this.builtAssets = buildAllCampusBuildings(CAMPUS_BUILDINGS, maxAniso);
+    this.builtAssets.disposables.forEach((d) => this.disposables.push(d));
+    this.builtAssets.groups.forEach((g) => this.scene.add(g));
+  }
+
+  private buildTrees() {
+    // Tree locations matching Image 1: around Central Lagoon, Front Pond, R, Q, roads, and perimeter
+    const treeCoords: Array<[number, number]> = [];
+
+    // Around Central Lagoon (West & East banks)
+    for (let z = -94; z <= -52; z += 6) {
+      treeCoords.push([-17.5, z]);
+      treeCoords.push([19.5, z]);
+    }
+    // North & South of Lagoon
+    for (let x = -12; x <= 14; x += 6.5) {
+      treeCoords.push([x, -97.5]);
+      if (Math.abs(x - 1) > 4) treeCoords.push([x, -50.5]);
+    }
+
+    // Front Pond North & South tree lines
+    for (let x = 11; x <= 53; x += 6) {
+      treeCoords.push([x, 83]);
+      treeCoords.push([x, 107]);
+    }
+
+    // Around Football Field R
+    for (let z = 6; z <= 52; z += 7.5) {
+      treeCoords.push([12, z]);
+      treeCoords.push([52.5, z]);
+    }
+    for (let x = 16; x <= 48; x += 8) {
+      treeCoords.push([x, 55.5]);
+    }
+
+    // Plaza Q trees
+    treeCoords.push([-48, 78], [-48, 102], [-10, 78], [-10, 96]);
+
+    // Between B/C, D/E, F, L/K, G/H
+    for (let x = -46; x <= -28; x += 5.5) {
+      treeCoords.push([x, -68]);
+      treeCoords.push([x, -90]);
+      treeCoords.push([x, 42]);
+    }
+    for (let x = 30; x <= 48; x += 5.5) {
+      treeCoords.push([x, -68]);
+      treeCoords.push([x, -90]);
+    }
+    treeCoords.push([-25, -108], [-19, -108], [21, -108], [27, -108]);
+    treeCoords.push([-42, -30], [-28, -30], [-14, -18], [-14, -38]);
+    treeCoords.push([-25, 10], [-25, -3], [-24, 53]);
+
+    // Outer perimeter natural tree groves
+    for (let z = -120; z <= 105; z += 14) {
+      treeCoords.push([-76, z]);
+      treeCoords.push([74, z]);
+    }
+    for (let x = -70; x <= 70; x += 14) {
+      treeCoords.push([x, -128]);
+    }
+
+    const count = treeCoords.length;
+    const trunkGeo = this.track(new THREE.CylinderGeometry(0.32, 0.48, 2.2, 6));
+    trunkGeo.translate(0, 1.1, 0);
+    const trunkMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9, flatShading: true }),
+    );
+
+    const crownGeo = this.track(new THREE.DodecahedronGeometry(2.0, 0));
+    crownGeo.translate(0, 3.6, 0);
+    const crownMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, flatShading: true }),
+    );
+
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+    const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, count);
+    trunkInst.castShadow = !this.isSoftwareGl;
+    crownInst.castShadow = !this.isSoftwareGl;
+    crownInst.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    const palette = [
+      new THREE.Color('#22c55e'),
+      new THREE.Color('#16a34a'),
+      new THREE.Color('#4ade80'),
+      new THREE.Color('#15803d'),
+      new THREE.Color('#65a30d'),
+    ];
+
+    treeCoords.forEach(([tx, tz], i) => {
+      const jitterX = Math.sin(i * 12.9898) * 0.6;
+      const jitterZ = Math.cos(i * 78.233) * 0.6;
+      const scale = 0.85 + ((i * 17) % 10) * 0.032;
+
+      dummy.position.set(tx + jitterX, 0, tz + jitterZ);
+      dummy.rotation.set(0, (i * 1.37) % (Math.PI * 2), 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+
+      trunkInst.setMatrixAt(i, dummy.matrix);
+      crownInst.setMatrixAt(i, dummy.matrix);
+      crownInst.setColorAt(i, palette[i % palette.length]);
+    });
+
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    crownInst.computeBoundingSphere();
+
+    this.scene.add(trunkInst, crownInst);
+  }
+
+  private buildStreetLamps() {
+    const lampCoords: Array<[number, number]> = [
+      [-6.5, 111],
+      [2.5, 111],
+      [-6.5, 92],
+      [2.5, 92],
+      [-6.5, 72],
+      [2.5, 72],
+      [-6.5, 52],
+      [2.5, 52],
+      [-6.5, 32],
+      [2.5, 32],
+      [-6.5, 12],
+      [2.5, 12],
+      [-6.5, -8],
+      [2.5, -8],
+      [-6.5, -28],
+      [2.5, -28],
+      [-6.5, -45],
+      [2.5, -45],
+      [-23, -45],
+      [25, -45],
+      [-22, -64],
+      [-22, -84],
+      [24, -64],
+      [24, -84],
+      [-32, 70],
+      [24, 78],
+      [38, 78],
+      [-32, 18],
+      [-32, -15],
+      [12, 122],
+      [-18, 122],
+      [42, 122],
+      [-48, 122],
+    ];
+
+    const count = lampCoords.length;
+    const poleGeo = this.track(new THREE.CylinderGeometry(0.12, 0.18, 4.6, 6));
+    poleGeo.translate(0, 2.3, 0);
+    const poleMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 }),
+    );
+
+    const bulbGeo = this.track(new THREE.SphereGeometry(0.42, 8, 8));
+    bulbGeo.translate(0, 4.8, 0);
+    this.lampBulbMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: new THREE.Color(0xffb703),
+        emissiveIntensity: 0,
+        roughness: 0.2,
+      }),
+    );
+
+    const poolGeo = this.track(new THREE.PlaneGeometry(9.5, 9.5));
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolTex = this.track(createLightPoolTexture());
+    this.lightPoolMat = this.track(
+      new THREE.MeshBasicMaterial({
+        map: poolTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+
+    const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, count);
+    const bulbInst = new THREE.InstancedMesh(bulbGeo, this.lampBulbMat, count);
+    const poolInst = new THREE.InstancedMesh(poolGeo, this.lightPoolMat, count);
+
+    const dummy = new THREE.Object3D();
+    lampCoords.forEach(([lx, lz], i) => {
+      dummy.position.set(lx, 0.14, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      poleInst.setMatrixAt(i, dummy.matrix);
+      bulbInst.setMatrixAt(i, dummy.matrix);
+      poolInst.setMatrixAt(i, dummy.matrix);
+    });
+
+    poleInst.instanceMatrix.needsUpdate = true;
+    bulbInst.instanceMatrix.needsUpdate = true;
+    poolInst.instanceMatrix.needsUpdate = true;
+    poleInst.computeBoundingSphere();
+    bulbInst.computeBoundingSphere();
+    poolInst.computeBoundingSphere();
+
+    this.scene.add(poleInst, bulbInst, poolInst);
+
+    // 8 strategic real PointLights for authentic warm illumination at night
+    const lightHubs: Array<[number, number, number]> = [
+      [-2, 108, 48], // Main Gate & Guardhouse
+      [-30, 88, 45], // Plaza Q
+      [28, 70, 52], // Admin M
+      [-35, 50, 50], // Hall L
+      [32, -16, 55], // Dome O
+      [-35, -32, 48], // Workshops G/H
+      [1, -72, 60], // Central Lagoon
+      [1, -104, 52], // North F
+    ];
+
+    lightHubs.forEach(([px, pz, dist]) => {
+      const pt = new THREE.PointLight('#ffbe55', 0, dist, 1.5);
+      pt.position.set(px, 10, pz);
+      this.scene.add(pt);
+      this.nightPointLights.push(pt);
+    });
+  }
+
+  private buildHighwayCars() {
+    const bodyGeo = this.track(new THREE.BoxGeometry(3.2, 1.0, 1.6));
+    const cabinGeo = this.track(new THREE.BoxGeometry(1.7, 0.75, 1.4));
+    const wheelGeo = this.track(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 8));
+    wheelGeo.rotateX(Math.PI / 2);
+
+    const cabinMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2 }));
+    const wheelMat = this.track(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 }));
+    const colors = [0xef4444, 0x3b82f6, 0xf59e0b, 0x10b981, 0xf8fafc, 0x8b5cf6];
+
+    for (let i = 0; i < 6; i++) {
+      const car = new THREE.Group();
+      const bodyMat = this.track(
+        new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.35 }),
+      );
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.position.y = 0.65;
+      body.castShadow = true;
+
+      const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+      cabin.position.set(-0.2, 1.45, 0);
+
+      for (const wx of [-0.95, 0.95]) {
+        for (const wz of [-0.82, 0.82]) {
+          const w = new THREE.Mesh(wheelGeo, wheelMat);
+          w.position.set(wx, 0.35, wz);
+          car.add(w);
+        }
+      }
+      car.add(body, cabin);
+
+      const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
+      // Thai left-hand traffic: Eastbound (+X) uses North lane (121.8), Westbound (-X) uses South lane (128.2)
+      const laneZ = dir === 1 ? 121.8 : 128.2;
+      car.position.set(-140 + i * 52, 0.1, laneZ);
+      if (dir === -1) car.rotation.y = Math.PI;
+      this.scene.add(car);
+
+      this.cars.push({
+        group: car,
+        speed: 14 + (i % 3) * 4,
+        dir,
+      });
+    }
+  }
+
+  public setTimeOfDay(hours: number) {
+    this.targetTimeOfDay = THREE.MathUtils.clamp(hours, 0, 24);
+  }
+
+  public setEastGateOpen(open: boolean) {
+    this.eastGateOpen = open;
+  }
+
+  public focusBuilding(id: string | null) {
+    if (!this.hasWebGL) return;
+    if (!id) {
+      _camTargetPos.set(...CAMPUS_OVERVIEW_CAMERA.position);
+      _camTargetLook.set(...CAMPUS_OVERVIEW_CAMERA.target);
+      this.isFlying = true;
+      return;
+    }
+
+    const b: CampusBuilding | undefined = CAMPUS_BUILDINGS.find((item) => item.id === id);
+    if (!b) return;
+
+    _camTargetLook.set(b.position[0], 3.5, b.position[2]);
+    _camTargetPos.set(
+      b.position[0] + b.cameraOffset[0],
+      b.position[1] + b.cameraOffset[1],
+      b.position[2] + b.cameraOffset[2],
+    );
+    this.isFlying = true;
+  }
+
+  private applyAtmosphere(hours: number) {
+    // Compute daylight curve: 6am sunrise -> 12pm noon -> 18pm sunset -> night
+    // Map hours to sun angle
+    const sunProgress = (hours - 6) / 12; // 0 at 6am, 0.5 at noon, 1 at 6pm
+    const sunAngle = sunProgress * Math.PI;
+    const elevation = Math.sin(sunAngle); // > 0 during day, <= 0 at night
+
+    // Night factor: 0 in bright day, smoothly ramps to 1 during twilight/night
+    const nightFactor = THREE.MathUtils.smoothstep(-elevation, -0.15, 0.25);
+    // Sunset warmth factor peaks near elevation ~ 0.15
+    const sunsetFactor =
+      Math.exp(-Math.pow((elevation - 0.12) / 0.22, 2)) * (1 - nightFactor * 0.65);
+
+    // Sun orbital position
+    const sunDist = 170;
+    const sunX = Math.cos(sunAngle) * sunDist * 0.85;
+    const sunY = Math.max(25, Math.sin(sunAngle) * sunDist);
+    const sunZ = 75;
+    this.sunLight.position.set(sunX, sunY, sunZ);
+
+    // Sky & Fog color interpolation
+    _skyColorCurrent.copy(_skyColorDay).lerp(_skyColorSunset, sunsetFactor).lerp(_skyColorNight, nightFactor);
+    (this.scene.background as THREE.Color).copy(_skyColorCurrent);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(_skyColorCurrent);
+      this.scene.fog.density = THREE.MathUtils.lerp(0.0016, 0.0024, nightFactor);
+    }
+
+    // Light colors & intensities
+    _sunColorCurrent.copy(_sunColorDay).lerp(_sunColorSunset, sunsetFactor).lerp(_sunColorNight, nightFactor);
+    this.sunLight.color.copy(_sunColorCurrent);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.9, 0.35, nightFactor);
+
+    _hemiSkyCurrent.copy(_hemiSkyDay).lerp(_hemiSkyNight, nightFactor);
+    _hemiGroundCurrent.copy(_hemiGroundDay).lerp(_hemiGroundNight, nightFactor);
+    this.hemiLight.color.copy(_hemiSkyCurrent);
+    this.hemiLight.groundColor.copy(_hemiGroundCurrent);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.28, nightFactor);
+    this.fillLight.intensity = THREE.MathUtils.lerp(0.45, 0.2, nightFactor);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.68, 0.2, nightFactor);
+
+    // Stars & Moon
+    this.starMat.opacity = THREE.MathUtils.clamp((nightFactor - 0.3) * 1.4, 0, 1);
+    (this.moonMesh.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(
+      (nightFactor - 0.25) * 1.3,
+      0,
+      1,
+    );
+    this.cloudsGroup.visible = nightFactor < 0.85;
+
+    // Building Windows, Street Lamps, Entrance Sign & PointLights glow at night!
+    const lampGlow = THREE.MathUtils.smoothstep(nightFactor, 0.25, 0.75);
+
+    this.builtAssets.windowMaterials.forEach((mat) => {
+      mat.emissiveIntensity = lampGlow * 1.35;
+    });
+    this.builtAssets.signMaterials.forEach((mat) => {
+      mat.emissiveIntensity = 0.06 + lampGlow * 0.9;
+    });
+
+    this.lampBulbMat.emissiveIntensity = lampGlow * 2.4;
+    this.lightPoolMat.opacity = lampGlow * 0.65;
+
+    const ptIntensity = lampGlow * 42;
+    this.nightPointLights.forEach((pt) => {
+      pt.intensity = ptIntensity;
+    });
+  }
+
+  private updateProjectedLabels() {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+
+    for (let i = 0; i < CAMPUS_BUILDINGS.length; i++) {
+      const b = CAMPUS_BUILDINGS[i];
+      const snap = this.labelSnapshots[i];
+
+      _vec3.set(b.position[0], b.position[1] + b.labelOffsetY, b.position[2]);
+      const dist = _vec3.distanceTo(this.camera.position);
+      _vec3.project(this.camera);
+
+      const inFront = _vec3.z < 1 && _vec3.z > -1;
+      const sx = ((_vec3.x + 1) / 2) * width;
+      const sy = ((-_vec3.y + 1) / 2) * height;
+      const inBounds = sx > -80 && sx < width + 80 && sy > -40 && sy < height + 40;
+
+      snap.x = sx;
+      snap.y = sy;
+      snap.visible = inFront && inBounds;
+      snap.distance = dist;
+    }
+
+    this.callbacks.onUpdateLabels(this.labelSnapshots);
+  }
+
+  private bindEvents() {
+    if (!this.renderer) return;
+    const canvas = this.renderer.domElement;
+
+    const onResize = () => {
+      if (this.disposed || !this.renderer) return;
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    };
+
+    const updatePointer = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    let lastHoverCheck = 0;
+    const onPointerMove = (e: PointerEvent) => {
+      const now = performance.now();
+      if (now - lastHoverCheck < 50) return;
+      lastHoverCheck = now;
+
+      updatePointer(e);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.builtAssets.hitMeshes, false);
+      if (hits.length > 0) {
+        const id = hits[0].object.userData.buildingId as string;
+        canvas.style.cursor = 'pointer';
+        this.callbacks.onHoverBuilding(id);
+      } else {
+        canvas.style.cursor = 'grab';
+        this.callbacks.onHoverBuilding(null);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const dx = e.clientX - this.pointerDownPos.x;
+      const dy = e.clientY - this.pointerDownPos.y;
+      if (dx * dx + dy * dy > 25) return; // Dragged, not clicked
+
+      updatePointer(e);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.builtAssets.hitMeshes, false);
+      if (hits.length > 0) {
+        const id = hits[0].object.userData.buildingId as string;
+        this.callbacks.onSelectBuilding(id);
+      }
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      this.callbacks.onContextLost?.(true);
+    };
+    const onContextRestored = () => {
+      this.callbacks.onContextLost?.(false);
+    };
+
+    window.addEventListener('resize', onResize);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+    this.disposables.push({
+      dispose: () => {
+        window.removeEventListener('resize', onResize);
+        canvas.removeEventListener('pointermove', onPointerMove);
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('pointerup', onPointerUp);
+        canvas.removeEventListener('webglcontextlost', onContextLost);
+        canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      },
+    });
+  }
+
+  private afterDraw(cb: () => void) {
+    if (!this.renderer) return;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    gl.flush();
+    if (!sync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const poll = () => {
+      if (this.disposed) return;
+      const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = () => {
+    if (this.disposed || !this.renderer) return;
+
+    const delta = Math.min(this.clock.getDelta(), 0.1);
+    const elapsed = this.clock.getElapsedTime();
+
+    // Smoothly interpolate time of day
+    if (Math.abs(this.currentTimeOfDay - this.targetTimeOfDay) > 0.005) {
+      this.currentTimeOfDay = THREE.MathUtils.damp(
+        this.currentTimeOfDay,
+        this.targetTimeOfDay,
+        7,
+        delta,
+      );
+      this.applyAtmosphere(this.currentTimeOfDay);
+    }
+
+    // Smooth camera flight
+    if (this.isFlying) {
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camTargetPos.x, 4.5, delta);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camTargetPos.y, 4.5, delta);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camTargetPos.z, 4.5, delta);
+
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _camTargetLook.x, 5.2, delta);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _camTargetLook.y, 5.2, delta);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _camTargetLook.z, 5.2, delta);
+
+      if (
+        this.camera.position.distanceTo(_camTargetPos) < 0.35 &&
+        this.controls.target.distanceTo(_camTargetLook) < 0.25
+      ) {
+        this.isFlying = false;
+      }
+    }
+
+    // Animate highway cars
+    for (const c of this.cars) {
+      c.group.position.x += c.speed * c.dir * delta;
+      if (c.dir === 1 && c.group.position.x > 165) c.group.position.x = -165;
+      if (c.dir === -1 && c.group.position.x < -165) c.group.position.x = 165;
+    }
+
+    // Gentle flag wave
+    if (this.builtAssets.flagMesh) {
+      this.builtAssets.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.16;
+    }
+
+    // Smoothly slide the right-side emergency/event steel gate along its rail
+    if (this.builtAssets.slidingGateLeaf) {
+      const targetGateX = this.eastGateOpen ? -6.6 : 0;
+      this.builtAssets.slidingGateLeaf.position.x = THREE.MathUtils.damp(
+        this.builtAssets.slidingGateLeaf.position.x,
+        targetGateX,
+        5,
+        delta,
+      );
+    }
+
+    // Gentle water shimmer
+    if (this.frontPondMesh) {
+      this.frontPondMesh.position.y = 0.38 + Math.sin(elapsed * 1.8) * 0.03;
+    }
+    this.builtAssets.waterMeshes.forEach((wm) => {
+      wm.position.y = 0.38 + Math.cos(elapsed * 1.6) * 0.03;
+    });
+
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    this.updateProjectedLabels();
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    if (!this.hasWebGL) return;
+
+    this.controls?.dispose();
+    this.envRenderTarget?.dispose();
+
+    for (const item of this.disposables) {
+      item.dispose();
+    }
+    if (this.renderer) {
+      this.renderer.dispose();
+      if (this.renderer.domElement.parentNode === this.container) {
+        this.container.removeChild(this.renderer.domElement);
+      }
+      this.renderer = null;
+    }
+  }
+}

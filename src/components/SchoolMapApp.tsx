@@ -1,0 +1,608 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Building2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Compass,
+  Eye,
+  EyeOff,
+  MapPin,
+  Moon,
+  RotateCcw,
+  Search,
+  Sun,
+  Sunrise,
+  Sunset,
+  X,
+} from 'lucide-react';
+import {
+  CAMPUS_BUILDINGS,
+  CampusBuilding,
+  CampusCategory,
+} from '../data/campusData';
+import { CampusScene, ProjectedLabel } from '../scene/CampusScene';
+
+const CATEGORY_TABS: Array<{ id: CampusCategory; label: string }> = [
+  { id: 'all', label: 'ทั้งหมด' },
+  { id: 'academic', label: 'อาคารเรียน' },
+  { id: 'workshop', label: 'แผนกวิชาช่าง' },
+  { id: 'facility', label: 'สนาม/บริการ' },
+  { id: 'landmark', label: 'จุดสำคัญ' },
+];
+
+function formatThaiTime(hours: number): { clock: string; period: string; isNight: boolean } {
+  const normalized = ((hours % 24) + 24) % 24;
+  const h = Math.floor(normalized);
+  const m = Math.round((normalized - h) * 60) % 60;
+  const clock = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} น.`;
+
+  if (normalized >= 5.5 && normalized < 9) return { clock, period: 'ยามเช้า', isNight: false };
+  if (normalized >= 9 && normalized < 16.5) return { clock, period: 'กลางวัน', isNight: false };
+  if (normalized >= 16.5 && normalized < 19) return { clock, period: 'ยามเย็น', isNight: false };
+  return { clock, period: 'กลางคืน', isNight: true };
+}
+
+export default function SchoolMapApp() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<CampusScene | null>(null);
+  const labelRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [timePanelOpen, setTimePanelOpen] = useState<boolean>(true);
+  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeCategory, setActiveCategory] = useState<CampusCategory>('all');
+  const [timeOfDay, setTimeOfDay] = useState<number>(10.5);
+  const [eastGateOpen, setEastGateOpen] = useState<boolean>(false);
+  const [contextLost, setContextLost] = useState<boolean>(false);
+  const [retryKey, setRetryKey] = useState<number>(0);
+
+  const selectedBuilding: CampusBuilding | null = useMemo(
+    () => CAMPUS_BUILDINGS.find((b) => b.id === selectedId) ?? null,
+    [selectedId],
+  );
+
+  const filteredBuildings = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return CAMPUS_BUILDINGS.filter((b) => {
+      if (activeCategory !== 'all' && b.category !== activeCategory) return false;
+      if (!q) return true;
+      return (
+        b.code.toLowerCase().includes(q) ||
+        b.nameTh.toLowerCase().includes(q) ||
+        b.shortNameTh.toLowerCase().includes(q) ||
+        b.subRooms.some((r) => r.toLowerCase().includes(q))
+      );
+    });
+  }, [activeCategory, searchQuery]);
+
+  const timeInfo = useMemo(() => formatThaiTime(timeOfDay), [timeOfDay]);
+
+  const handleSelectBuilding = useCallback((id: string | null) => {
+    setSelectedId(id);
+    sceneRef.current?.focusBuilding(id);
+  }, []);
+
+  const handleUpdateLabels = useCallback((snapshots: ProjectedLabel[]) => {
+    for (let i = 0; i < snapshots.length; i++) {
+      const snap = snapshots[i];
+      const el = labelRefs.current.get(snap.id);
+      if (!el) continue;
+
+      if (!snap.visible || snap.distance > 310) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      } else {
+        const scale = Math.max(0.76, Math.min(1.02, 165 / Math.max(snap.distance, 60)));
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        el.style.transform = `translate3d(${snap.x.toFixed(1)}px, ${snap.y.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    setContextLost(false);
+    let campusScene: CampusScene | null = null;
+    try {
+      campusScene = new CampusScene(container, {
+        onSelectBuilding: (id) => {
+          setSelectedId(id);
+          sceneRef.current?.focusBuilding(id);
+        },
+        onHoverBuilding: (id) => {
+          setHoveredId(id);
+        },
+        onUpdateLabels: handleUpdateLabels,
+        onContextLost: (lost) => setContextLost(lost),
+      });
+      sceneRef.current = campusScene;
+    } catch {
+      setContextLost(true);
+    }
+
+    return () => {
+      campusScene?.dispose();
+      sceneRef.current = null;
+    };
+  }, [handleUpdateLabels, retryKey]);
+
+  useEffect(() => {
+    sceneRef.current?.setTimeOfDay(timeOfDay);
+  }, [timeOfDay]);
+
+  useEffect(() => {
+    sceneRef.current?.setEastGateOpen(eastGateOpen);
+  }, [eastGateOpen]);
+
+  const panelSurface = timeInfo.isNight
+    ? 'bg-slate-900/92 text-slate-100 border-slate-700/80'
+    : 'bg-white/95 text-slate-900 border-slate-200/90';
+
+  const mutedText = timeInfo.isNight ? 'text-slate-400' : 'text-slate-500';
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-sky-200">
+      {/* Dedicated Three.js Canvas Mount Container */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+      {/* WebGL Context Lost / Blocked Fallback */}
+      {contextLost && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-900/90 text-white p-6">
+          <div className="max-w-lg w-full rounded-2xl bg-slate-800 border border-slate-700 p-6 text-center shadow-2xl">
+            <h2 className="font-display text-lg font-semibold mb-2">
+              การแสดงผล 3 มิติถูกพักชั่วคราวโดยเบราว์เซอร์
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-300 mb-4 leading-relaxed">
+              เบราว์เซอร์จำกัดการใช้ WebGL ชั่วคราวจากการรีโหลดซ้ำ คุณยังสามารถเลือกดูข้อมูลอาคารจากเมนูด้านซ้าย หรือกดปุ่มด้านล่างเพื่อโหลดมุมมอง 3 มิติใหม่ (หรือรีเฟรชแท็บ)
+            </p>
+            <div className="rounded-xl overflow-hidden border border-slate-700 bg-white mb-4 max-h-64 flex items-center justify-center">
+              <img
+                src="/assets/aistudio/62-11-15_MAP_f7958c17.jpg"
+                alt="แผนผังวิทยาลัยเทคนิคสุโขทัย"
+                className="max-h-64 w-auto object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setRetryKey((k) => k + 1)}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+            >
+              ลองโหลดแผนที่ 3 มิติอีกครั้ง
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Thai Building Labels Layer */}
+      <div
+        className={`absolute inset-0 z-10 pointer-events-none overflow-hidden transition-opacity duration-200 ${
+          showLabels ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        {CAMPUS_BUILDINGS.map((b) => {
+          const isSelected = selectedId === b.id;
+          const isHovered = hoveredId === b.id;
+          return (
+            <button
+              key={b.id}
+              ref={(el) => {
+                if (el) labelRefs.current.set(b.id, el);
+                else labelRefs.current.delete(b.id);
+              }}
+              type="button"
+              onClick={() => handleSelectBuilding(b.id)}
+              style={{
+                opacity: 0,
+                left: 0,
+                top: 0,
+                willChange: 'transform, opacity',
+              }}
+              className={`absolute flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium shadow-md transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                isSelected
+                  ? 'bg-blue-600 text-white border-blue-400 z-30 ring-2 ring-amber-300'
+                  : isHovered
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 z-20'
+                    : timeInfo.isNight
+                      ? 'bg-slate-900/92 text-slate-100 border-slate-700 hover:bg-blue-700 hover:text-white'
+                      : 'bg-white/95 text-slate-800 border-slate-200 hover:bg-blue-600 hover:text-white hover:border-blue-500'
+              }`}
+            >
+              <span
+                className={`font-display font-bold px-1.5 py-0.5 rounded text-[11px] leading-none ${
+                  isSelected
+                    ? 'bg-white/20 text-white'
+                    : isHovered
+                      ? 'bg-slate-900/15 text-slate-950'
+                      : 'bg-blue-600 text-white'
+                }`}
+              >
+                {b.code}
+              </span>
+              <span className="font-display">{b.nameTh}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Left Collapsible Building Navigation Menu */}
+      <aside
+        className={`absolute top-4 left-4 bottom-4 z-20 flex items-start transition-transform duration-300 ease-out ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%-44px)]'
+        }`}
+      >
+        <div
+          className={`w-72 sm:w-80 max-h-full flex flex-col rounded-2xl border shadow-xl overflow-hidden transition-colors duration-300 ${panelSurface}`}
+        >
+          {/* Header */}
+          <div className="px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-slate-700/60">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h1 className="font-display text-base font-bold leading-snug">
+                  วิทยาลัยเทคนิคสุโขทัย
+                </h1>
+                <p className={`text-xs mt-0.5 ${mutedText}`}>
+                  แผนที่ 3 มิติ · อ.เมือง จ.สุโขทัย
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSelectBuilding(null)}
+                title="มุมมองรวมทั้งวิทยาลัย"
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>ภาพรวม</span>
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative mt-3">
+              <Search
+                className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ค้นหาอาคาร, แผนกวิชา, ห้อง..."
+                className={`w-full pl-9 pr-8 py-2 text-xs rounded-xl border outline-none transition-colors ${
+                  timeInfo.isNight
+                    ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-400 focus:border-blue-500'
+                    : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:bg-white'
+                }`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="ล้างคำค้นหา"
+                  className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${mutedText}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Category Filter Tabs */}
+            <div className="flex flex-wrap gap-1 mt-2.5">
+              {CATEGORY_TABS.map((tab) => {
+                const active = activeCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveCategory(tab.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scrollable Building List */}
+          <div className="flex-1 overflow-y-auto campus-scroll p-2 space-y-1">
+            {filteredBuildings.length === 0 ? (
+              <div className={`py-8 text-center text-xs ${mutedText}`}>
+                ไม่พบอาคารที่ค้นหา
+              </div>
+            ) : (
+              filteredBuildings.map((b) => {
+                const isSelected = selectedId === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => handleSelectBuilding(b.id)}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : timeInfo.isNight
+                          ? 'hover:bg-slate-800 text-slate-200'
+                          : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span
+                      className={`shrink-0 min-w-[2.4rem] text-center font-display font-bold text-xs px-1.5 py-1 rounded-lg ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : timeInfo.isNight
+                            ? 'bg-slate-800 text-blue-400 border border-slate-700'
+                            : 'bg-blue-50 text-blue-700 border border-blue-100'
+                      }`}
+                    >
+                      {b.code}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium truncate">{b.nameTh}</div>
+                      {b.subRooms.length > 0 && (
+                        <div
+                          className={`text-[11px] truncate ${
+                            isSelected ? 'text-blue-100' : mutedText
+                          }`}
+                        >
+                          {b.subRooms[0]}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* Footer info */}
+          <div
+            className={`px-4 py-2.5 border-t text-[11px] flex items-center justify-between ${
+              timeInfo.isNight ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-slate-500'
+            }`}
+          >
+            <span>2/4 หมู่ 5 ต.บ้านกล้วย</span>
+            <span>โทร. 055-611201</span>
+          </div>
+        </div>
+
+        {/* Sidebar Collapse/Expand Handle */}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((v) => !v)}
+          title={sidebarOpen ? 'ซ่อนเมนูอาคาร' : 'แสดงเมนูอาคาร'}
+          className={`ml-2 mt-2 flex items-center justify-center w-9 h-9 rounded-xl border shadow-md cursor-pointer transition-colors ${panelSurface}`}
+        >
+          {sidebarOpen ? (
+            <ChevronLeft className="w-4 h-4" />
+          ) : (
+            <ChevronRight className="w-4 h-4" />
+          )}
+        </button>
+      </aside>
+
+      {/* Right-Side Day / Night Time Control & Quick Tools */}
+      <div className="absolute top-4 right-4 z-20 flex flex-col items-end gap-2.5">
+        <div
+          className={`rounded-2xl border shadow-xl transition-all duration-200 ${
+            timePanelOpen ? 'w-64 p-3.5' : 'w-auto px-3 py-2'
+          } ${panelSurface}`}
+        >
+          <button
+            type="button"
+            onClick={() => setTimePanelOpen((v) => !v)}
+            aria-expanded={timePanelOpen}
+            title={timePanelOpen ? 'ย่อช่องปรับเวลา' : 'ขยายช่องปรับเวลา'}
+            className={`w-full flex items-center justify-between gap-3 cursor-pointer ${
+              timePanelOpen ? 'mb-2' : ''
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {timeInfo.isNight ? (
+                <Moon className="w-4 h-4 text-amber-300 shrink-0" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+              )}
+              <span className="font-display text-xs font-semibold whitespace-nowrap">
+                {timePanelOpen ? 'เวลาในวิทยาลัย' : timeInfo.clock}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-display text-xs font-bold tabular-nums whitespace-nowrap">
+                {timePanelOpen ? `${timeInfo.clock} · ${timeInfo.period}` : timeInfo.period}
+              </span>
+              {timePanelOpen ? (
+                <ChevronUp className="w-4 h-4 shrink-0 opacity-75" />
+              ) : (
+                <ChevronDown className="w-4 h-4 shrink-0 opacity-75" />
+              )}
+            </div>
+          </button>
+
+          {timePanelOpen && (
+            <div>
+              {/* Continuous Time Slider */}
+              <input
+                type="range"
+                min={0}
+                max={24}
+                step={0.25}
+                value={timeOfDay}
+                onChange={(e) => setTimeOfDay(parseFloat(e.target.value))}
+                aria-label="ปรับเวลากลางวันและกลางคืน"
+                className="w-full time-slider"
+                style={{
+                  background:
+                    'linear-gradient(90deg, #0f172a 0%, #1e293b 20%, #fb923c 30%, #38bdf8 50%, #fb923c 73%, #1e293b 84%, #0f172a 100%)',
+                  borderRadius: '9999px',
+                  height: '8px',
+                }}
+              />
+
+              {/* Quick Day/Night Presets */}
+              <div className="grid grid-cols-4 gap-1 mt-3">
+                {[
+                  { label: 'เช้า', val: 7.5, icon: Sunrise },
+                  { label: 'กลางวัน', val: 12.0, icon: Sun },
+                  { label: 'เย็น', val: 17.75, icon: Sunset },
+                  { label: 'กลางคืน', val: 21.0, icon: Moon },
+                ].map((preset) => {
+                  const Icon = preset.icon;
+                  const isNear = Math.abs(timeOfDay - preset.val) < 1.2;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setTimeOfDay(preset.val)}
+                      className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                        isNear
+                          ? 'bg-blue-600 text-white'
+                          : timeInfo.isNight
+                            ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Toggle Floating Labels + Compass Indicator */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLabels((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border shadow-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${panelSurface}`}
+          >
+            {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>{showLabels ? 'ซ่อนป้ายชื่ออาคาร' : 'แสดงป้ายชื่ออาคาร'}</span>
+          </button>
+
+          <div
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border shadow-md text-xs font-medium ${panelSurface}`}
+            title="ทิศเหนืออยู่ด้านบนของแผนที่ (ด้านหลังอาคารช่างไฟฟ้า F)"
+          >
+            <Compass className="w-3.5 h-3.5 text-blue-500" />
+            <span>N เหนือ</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Selected Building Detail Card (Bottom Center) */}
+      {selectedBuilding && (
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 w-[min(460px,calc(100vw-2rem))]">
+          <div
+            className={`rounded-2xl border shadow-2xl p-4 transition-colors duration-200 ${panelSurface}`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="shrink-0 w-10 h-10 rounded-xl bg-blue-600 text-white font-display font-bold text-sm flex items-center justify-center shadow-sm">
+                  {selectedBuilding.code}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm sm:text-base font-bold leading-snug">
+                    {selectedBuilding.nameTh}
+                  </h2>
+                  <p className={`text-xs mt-1 leading-relaxed ${mutedText}`}>
+                    {selectedBuilding.description}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedId(null)}
+                aria-label="ปิดหน้าต่างข้อมูลอาคาร"
+                className={`shrink-0 p-1.5 rounded-lg cursor-pointer transition-colors ${
+                  timeInfo.isNight ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {selectedBuilding.subRooms.length > 0 && (
+              <div
+                className={`mt-3 pt-2.5 border-t space-y-1 ${
+                  timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                }`}
+              >
+                <div className={`text-[11px] font-semibold flex items-center gap-1 ${mutedText}`}>
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>รายละเอียดชั้น / ห้องภายใน</span>
+                </div>
+                <ul className="space-y-0.5 text-xs">
+                  {selectedBuilding.subRooms.map((room) => (
+                    <li key={room} className="flex items-center gap-1.5">
+                      <MapPin className="w-3 h-3 shrink-0 text-blue-500" />
+                      <span>{room}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="mt-3 flex items-center justify-end gap-2">
+              {selectedBuilding.id === 'EAST_GATE' && (
+                <button
+                  type="button"
+                  onClick={() => setEastGateOpen((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                    eastGateOpen
+                      ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  {eastGateOpen ? 'เลื่อนปิดประตูตามปกติ' : 'เลื่อนเปิดประตู (กรณีมีงาน)'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSelectBuilding(null)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  timeInfo.isNight
+                    ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                กลับสู่มุมมองรวม
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Bottom-Right Controls Guide when no card overlaps */}
+      {!selectedBuilding && (
+        <div
+          className={`hidden sm:flex absolute bottom-4 right-4 z-10 items-center gap-2 px-3.5 py-2 rounded-xl border text-xs shadow-md ${panelSurface}`}
+        >
+          <span>ลากซ้ายเพื่อหมุน 360°</span>
+          <span aria-hidden="true">·</span>
+          <span>เลื่อนล้อเพื่อซูม</span>
+          <span aria-hidden="true">·</span>
+          <span>ลากขวาเพื่อเลื่อนมุมมอง</span>
+          <span aria-hidden="true">·</span>
+          <span>คลิกป้ายชื่ออาคารเพื่อซูมเข้าดู</span>
+        </div>
+      )}
+    </div>
+  );
+}
