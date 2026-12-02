@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  Layers,
   MapPin,
   Moon,
   RotateCcw,
@@ -18,6 +19,7 @@ import {
   CAMPUS_BUILDINGS,
   CampusBuilding,
   CampusCategory,
+  FloorPlanSlot,
 } from '../data/campusData';
 import { CampusScene, ProjectedLabel } from '../scene/CampusScene';
 
@@ -103,6 +105,8 @@ export default function SchoolMapApp() {
   const [activeCategory, setActiveCategory] = useState<CampusCategory>('all');
   const [timeOfDay, setTimeOfDay] = useState<number>(() => getThailandTimeHours());
   const [eastGateOpen, setEastGateOpen] = useState<boolean>(false);
+  const [adminFloor, setAdminFloor] = useState<null | 1 | 2 | 3>(null);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [headingDeg, setHeadingDeg] = useState<number>(0);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [retryKey, setRetryKey] = useState<number>(0);
@@ -133,11 +137,21 @@ export default function SchoolMapApp() {
     return CAMPUS_BUILDINGS.filter((b) => {
       if (activeCategory !== 'all' && b.category !== activeCategory) return false;
       if (!q) return true;
+      const inFloorPlans =
+        b.floorPlans?.some((fp) =>
+          fp.slots.some(
+            (s) =>
+              s.name.toLowerCase().includes(q) ||
+              s.shortName.toLowerCase().includes(q) ||
+              s.details?.some((d) => d.toLowerCase().includes(q)),
+          ),
+        ) ?? false;
       return (
         b.code.toLowerCase().includes(q) ||
         b.nameTh.toLowerCase().includes(q) ||
         b.shortNameTh.toLowerCase().includes(q) ||
-        b.subRooms.some((r) => r.toLowerCase().includes(q))
+        b.subRooms.some((r) => r.toLowerCase().includes(q)) ||
+        inFloorPlans
       );
     });
   }, [activeCategory, searchQuery]);
@@ -145,8 +159,22 @@ export default function SchoolMapApp() {
   const timeInfo = useMemo(() => formatThaiTime(timeOfDay), [timeOfDay]);
   const compassInfo = useMemo(() => getThaiCompassInfo(headingDeg), [headingDeg]);
 
+  const activeFloorPlan = useMemo(() => {
+    if (!selectedBuilding?.floorPlans || adminFloor === null) return null;
+    return selectedBuilding.floorPlans.find((fp) => fp.floor === adminFloor) ?? null;
+  }, [selectedBuilding, adminFloor]);
+
+  const selectedRoomSlot: FloorPlanSlot | null = useMemo(() => {
+    if (!activeFloorPlan || !selectedRoomId) return null;
+    return activeFloorPlan.slots.find((s) => s.id === selectedRoomId) ?? null;
+  }, [activeFloorPlan, selectedRoomId]);
+
   const handleSelectBuilding = useCallback((id: string | null) => {
     setSelectedId(id);
+    if (id !== 'M') {
+      setAdminFloor(null);
+      setSelectedRoomId(null);
+    }
     sceneRef.current?.focusBuilding(id);
     if (id && typeof window !== 'undefined' && window.innerWidth < 640) {
       setSidebarOpen(false);
@@ -230,6 +258,19 @@ export default function SchoolMapApp() {
   useEffect(() => {
     sceneRef.current?.setEastGateOpen(eastGateOpen);
   }, [eastGateOpen]);
+
+  useEffect(() => {
+    if (selectedId !== 'M') {
+      setAdminFloor(null);
+      setSelectedRoomId(null);
+      return;
+    }
+    sceneRef.current?.setAdminFloorView(adminFloor);
+  }, [selectedId, adminFloor]);
+
+  useEffect(() => {
+    sceneRef.current?.setAdminHighlightedRoom(selectedRoomId);
+  }, [selectedRoomId]);
 
   const panelSurface = timeInfo.isNight
     ? 'bg-slate-900/92 text-slate-100 border-slate-700/80'
@@ -722,9 +763,15 @@ export default function SchoolMapApp() {
 
       {/* Selected Building Detail Card (Bottom Center) */}
       {selectedBuilding && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 w-[min(460px,calc(100vw-2rem))]">
+        <div
+          className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-20 ${
+            selectedBuilding.floorPlans
+              ? 'w-[min(780px,calc(100vw-1.5rem))]'
+              : 'w-[min(460px,calc(100vw-2rem))]'
+          }`}
+        >
           <div
-            className={`rounded-2xl border shadow-2xl p-4 transition-colors duration-200 ${panelSurface}`}
+            className={`rounded-2xl border shadow-2xl p-4 max-h-[52vh] overflow-y-auto campus-scroll transition-colors duration-200 ${panelSurface}`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
@@ -743,7 +790,11 @@ export default function SchoolMapApp() {
 
               <button
                 type="button"
-                onClick={() => setSelectedId(null)}
+                onClick={() => {
+                  setAdminFloor(null);
+                  setSelectedRoomId(null);
+                  setSelectedId(null);
+                }}
                 aria-label="ปิดหน้าต่างข้อมูลอาคาร"
                 className={`shrink-0 p-1.5 rounded-lg cursor-pointer transition-colors ${
                   timeInfo.isNight ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
@@ -753,25 +804,199 @@ export default function SchoolMapApp() {
               </button>
             </div>
 
-            {selectedBuilding.subRooms.length > 0 && (
+            {selectedBuilding.floorPlans ? (
               <div
-                className={`mt-3 pt-2.5 border-t space-y-1 ${
+                className={`mt-3 pt-3 border-t ${
                   timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
                 }`}
               >
-                <div className={`text-[11px] font-semibold flex items-center gap-1 ${mutedText}`}>
-                  <Building2 className="w-3.5 h-3.5" />
-                  <span>รายละเอียดชั้น / ห้องภายใน</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <div className={`text-[11px] font-semibold flex items-center gap-1.5 ${mutedText}`}>
+                    <Layers className="w-3.5 h-3.5 text-blue-500" />
+                    <span>ผังห้องภายใน 3 มิติ · หันหน้าเข้าอาคาร (ซ้าย → ขวา)</span>
+                  </div>
+
+                  {/* Interactive Floor Selector (also toggles 3D cutaway inside Building M) */}
+                  <div
+                    className={`inline-flex items-center gap-1 p-1 rounded-lg ${
+                      timeInfo.isNight ? 'bg-slate-800' : 'bg-slate-100'
+                    }`}
+                  >
+                    {(
+                      [
+                        { id: null, label: 'ภายนอก' },
+                        { id: 1, label: 'ชั้น 1' },
+                        { id: 2, label: 'ชั้น 2' },
+                        { id: 3, label: 'ชั้น 3' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = adminFloor === tab.id;
+                      return (
+                        <button
+                          key={tab.label}
+                          type="button"
+                          onClick={() => {
+                            setAdminFloor(tab.id);
+                            setSelectedRoomId(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : timeInfo.isNight
+                                ? 'text-slate-300 hover:text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <ul className="space-y-0.5 text-xs">
-                  {selectedBuilding.subRooms.map((room) => (
-                    <li key={room} className="flex items-center gap-1.5">
-                      <MapPin className="w-3 h-3 shrink-0 text-blue-500" />
-                      <span>{room}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                {activeFloorPlan ? (
+                  <div>
+                    <div className={`flex items-center justify-between text-[11px] mb-1.5 ${mutedText}`}>
+                      <span>← ฝั่งซ้าย (ด้านห้อง สอจ.)</span>
+                      <span className="font-medium text-blue-500">
+                        กำลังแสดงภายใน {activeFloorPlan.label} บนแผนที่ 3 มิติ
+                      </span>
+                      <span>ฝั่งขวา →</span>
+                    </div>
+
+                    {/* Horizontal Left-to-Right Architectural Floor Strip */}
+                    <div className="overflow-x-auto pb-1 campus-scroll">
+                      <div className="flex items-stretch gap-1 min-w-[660px]">
+                        {activeFloorPlan.slots.map((slot) => {
+                          const isStairs = slot.type === 'stairs';
+                          const isRoomSelected = selectedRoomId === slot.id;
+                          return (
+                            <button
+                              key={slot.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedRoomId((prev) => (prev === slot.id ? null : slot.id))
+                              }
+                              style={{ flex: slot.span ?? 1 }}
+                              className={`flex flex-col justify-between p-2 rounded-lg border text-left transition-colors cursor-pointer min-h-[62px] ${
+                                isRoomSelected
+                                  ? 'bg-blue-600 text-white border-blue-400 ring-2 ring-amber-300'
+                                  : isStairs
+                                    ? timeInfo.isNight
+                                      ? 'bg-amber-950/60 text-amber-200 border-amber-700/60 hover:bg-amber-900/70'
+                                      : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                                    : timeInfo.isNight
+                                      ? 'bg-slate-800/90 text-slate-100 border-slate-700 hover:bg-slate-700'
+                                      : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-blue-50 hover:border-blue-300'
+                              }`}
+                            >
+                              <span
+                                className={`text-[10px] font-medium ${
+                                  isRoomSelected
+                                    ? 'text-blue-100'
+                                    : isStairs
+                                      ? timeInfo.isNight
+                                        ? 'text-amber-300'
+                                        : 'text-amber-700'
+                                      : mutedText
+                                }`}
+                              >
+                                {isStairs ? 'บันไดขึ้น-ลง' : 'ห้อง'}
+                              </span>
+                              <span className="text-[11px] font-semibold leading-snug mt-0.5">
+                                {slot.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {selectedRoomSlot && (
+                      <div
+                        className={`mt-2 px-3 py-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                          timeInfo.isNight
+                            ? 'bg-slate-800/80 border-slate-700 text-slate-100'
+                            : 'bg-blue-50/80 border-blue-200 text-slate-800'
+                        }`}
+                      >
+                        <div>
+                          <span className="font-semibold">{selectedRoomSlot.name}</span>
+                          {selectedRoomSlot.details && (
+                            <span className={`ml-2 text-[11px] ${mutedText}`}>
+                              · {selectedRoomSlot.details.join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-blue-500 font-medium">
+                          กำลังเน้นตำแหน่งห้องในโมเดล 3 มิติ
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {selectedBuilding.floorPlans.map((fp) => (
+                      <div
+                        key={fp.floor}
+                        className={`flex items-start justify-between gap-2 p-2 rounded-lg border text-xs ${
+                          timeInfo.isNight
+                            ? 'bg-slate-800/60 border-slate-700/80'
+                            : 'bg-slate-50 border-slate-200/80'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 leading-relaxed">
+                          <span className="font-display font-bold text-blue-500 mr-1.5">
+                            {fp.label}:
+                          </span>
+                          <span>
+                            {fp.slots
+                              .map((s) =>
+                                s.details
+                                  ? `${s.name} (${s.details.join(' ')})`
+                                  : s.type === 'stairs'
+                                    ? `[${s.shortName}]`
+                                    : s.name,
+                              )
+                              .join(' · ')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminFloor(fp.floor);
+                            setSelectedRoomId(null);
+                          }}
+                          className="shrink-0 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          เปิดดู 3 มิติ
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
+            ) : (
+              selectedBuilding.subRooms.length > 0 && (
+                <div
+                  className={`mt-3 pt-2.5 border-t space-y-1 ${
+                    timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                  }`}
+                >
+                  <div className={`text-[11px] font-semibold flex items-center gap-1 ${mutedText}`}>
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>รายละเอียดชั้น / ห้องภายใน</span>
+                  </div>
+                  <ul className="space-y-0.5 text-xs">
+                    {selectedBuilding.subRooms.map((room) => (
+                      <li key={room} className="flex items-center gap-1.5">
+                        <MapPin className="w-3 h-3 shrink-0 text-blue-500" />
+                        <span>{room}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
             )}
 
             <div className="mt-3 flex items-center justify-end gap-2">
@@ -786,6 +1011,18 @@ export default function SchoolMapApp() {
                   }`}
                 >
                   {eastGateOpen ? 'เลื่อนปิดประตูตามปกติ' : 'เลื่อนเปิดประตู (กรณีมีงาน)'}
+                </button>
+              )}
+              {adminFloor !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminFloor(null);
+                    setSelectedRoomId(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 cursor-pointer transition-colors"
+                >
+                  ปิดหลังคากลับสู่มุมมองภายนอก
                 </button>
               )}
               <button

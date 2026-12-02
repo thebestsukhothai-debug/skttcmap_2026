@@ -1132,8 +1132,34 @@ export class CampusScene {
     this.eastGateOpen = open;
   }
 
+  public setAdminFloorView(floor: null | 1 | 2 | 3) {
+    if (!this.hasWebGL) return;
+    this.builtAssets.adminCutaway?.setFloor(floor);
+
+    if (floor !== null) {
+      const b = CAMPUS_BUILDINGS.find((item) => item.id === 'M');
+      if (b) {
+        const floorLookY = 1.6 + (floor - 1) * 3.3;
+        _camTargetLook.set(b.position[0], floorLookY, b.position[2]);
+        // Front-facing elevated view (+Z looking -Z) so screen Left-to-Right matches building Left-to-Right
+        _camTargetPos.set(b.position[0], 24 + floor * 2.5, b.position[2] + 34);
+        this.isFlying = true;
+      }
+    }
+  }
+
+  public setAdminHighlightedRoom(roomId: string | null) {
+    if (!this.hasWebGL) return;
+    this.builtAssets.adminCutaway?.setHighlightedRoom(roomId);
+  }
+
   public focusBuilding(id: string | null) {
     if (!this.hasWebGL) return;
+    if (id !== 'M') {
+      this.builtAssets.adminCutaway?.setFloor(null);
+      this.builtAssets.adminCutaway?.setHighlightedRoom(null);
+    }
+
     if (!id) {
       _camTargetPos.set(...CAMPUS_OVERVIEW_CAMERA.position);
       _camTargetLook.set(...CAMPUS_OVERVIEW_CAMERA.target);

@@ -3,10 +3,16 @@ import { CampusBuilding } from '../data/campusData';
 import {
   createCollegeSignTexture,
   createFootballPitchTexture,
+  createInteriorRoomSignTexture,
   createMetalSheetTexture,
   createSolarPanelTexture,
   createTakrawCourtTexture,
 } from './textures';
+
+export interface AdminCutawayController {
+  setFloor: (floor: null | 1 | 2 | 3) => void;
+  setHighlightedRoom: (roomId: string | null) => void;
+}
 
 export interface BuiltCampusAssets {
   groups: Map<string, THREE.Group>;
@@ -16,6 +22,7 @@ export interface BuiltCampusAssets {
   waterMeshes: THREE.Mesh[];
   flagMesh: THREE.Mesh | null;
   slidingGateLeaf: THREE.Group | null;
+  adminCutaway: AdminCutawayController | null;
   disposables: Array<{ dispose: () => void }>;
 }
 
@@ -86,6 +93,7 @@ export function buildAllCampusBuildings(
   const disposables: Array<{ dispose: () => void }> = [];
   let flagMesh: THREE.Mesh | null = null;
   let slidingGateLeaf: THREE.Group | null = null;
+  let adminCutaway: AdminCutawayController | null = null;
 
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
@@ -273,8 +281,10 @@ export function buildAllCampusBuildings(
       }
     } else if (b.style === 'twin-admin') {
       // M: Twin 3-story Administration Buildings joined by a 3-story connecting walkway bridge
+      // Plus interactive floor-by-floor cutaway interior (Floors 1, 2, and 3)
       const plinthH = 0.6;
-      const bodyH = h - plinthH;
+      const bodyH = h - plinthH; // 9.9m total -> 3.3m per floor
+      const floorH = bodyH / 3;
       const plinth = new THREE.Mesh(track(new THREE.BoxGeometry(w + 1.4, plinthH, d + 1.4)), plinthMat);
       plinth.position.y = plinthH / 2;
       plinth.receiveShadow = true;
@@ -283,90 +293,125 @@ export function buildAllCampusBuildings(
 
       const wingW = 13.0;
       const bridgeGap = w - wingW * 2; // 7.0m span between inner faces
-      const bridgeW = bridgeGap + 0.6; // overlap slightly into wings
+      const bridgeW = bridgeGap + 0.6;
       const bridgeD = 5.4;
+
+      const shellFloor1 = new THREE.Group();
+      const shellFloor2 = new THREE.Group();
+      const shellFloor3 = new THREE.Group();
+      const roofsGroup = new THREE.Group();
+      const interiorFloor1 = new THREE.Group();
+      const interiorFloor2 = new THREE.Group();
+      const interiorFloor3 = new THREE.Group();
+      interiorFloor1.visible = false;
+      interiorFloor2.visible = false;
+      interiorFloor3.visible = false;
+
+      group.add(
+        shellFloor1,
+        shellFloor2,
+        shellFloor3,
+        roofsGroup,
+        interiorFloor1,
+        interiorFloor2,
+        interiorFloor3,
+      );
+
+      const floorShells = [shellFloor1, shellFloor2, shellFloor3];
+      const wingBodyGeo = track(new THREE.BoxGeometry(wingW, floorH, d));
+      const wingFrontWinGeo = track(new THREE.BoxGeometry(wingW * 0.78, floorH * 0.44, d + 0.18));
+      const wingSideWinGeo = track(new THREE.BoxGeometry(wingW + 0.18, floorH * 0.44, d * 0.65));
 
       [-1, 1].forEach((side) => {
         const wingX = side * (bridgeGap / 2 + wingW / 2);
-        const wing = new THREE.Group();
-        wing.position.x = wingX;
 
-        const body = new THREE.Mesh(track(new THREE.BoxGeometry(wingW, bodyH, d)), wallMat);
-        body.position.y = plinthH + bodyH / 2;
-        body.castShadow = true;
-        body.receiveShadow = true;
-        wing.add(body);
+        // Split exterior walls & windows cleanly by floor (1, 2, 3)
+        for (let f = 0; f < 3; f++) {
+          const floorCenterY = plinthH + floorH * (f + 0.5);
+          const fGroup = floorShells[f];
 
-        addStandardWindows(wing, wingW, bodyH, d, b.floors || 3, plinthH);
+          const body = new THREE.Mesh(wingBodyGeo, wallMat);
+          body.position.set(wingX, floorCenterY, 0);
+          body.castShadow = true;
+          body.receiveShadow = true;
 
-        // Front entrance portico
+          const winF = new THREE.Mesh(wingFrontWinGeo, mainWindowMat);
+          winF.position.set(wingX, floorCenterY + floorH * 0.04, 0);
+
+          const winS = new THREE.Mesh(wingSideWinGeo, mainWindowMat);
+          winS.position.set(wingX, floorCenterY + floorH * 0.04, 0);
+
+          fGroup.add(body, winF, winS);
+        }
+
+        // Front entrance portico (belongs to Floor 1 exterior)
         const porchW = 4.6;
         const porch = new THREE.Mesh(track(new THREE.BoxGeometry(porchW, 1.1, 2.2)), plinthMat);
-        porch.position.set(0, plinthH + 2.75, d / 2 + 0.8);
+        porch.position.set(wingX, plinthH + 2.75, d / 2 + 0.8);
         porch.castShadow = true;
-        wing.add(porch);
+        shellFloor1.add(porch);
 
         const pillarGeo = track(new THREE.CylinderGeometry(0.22, 0.25, 2.75, 8));
         const pL = new THREE.Mesh(pillarGeo, wallMat);
-        pL.position.set(-porchW / 2 + 0.4, plinthH + 1.38, d / 2 + 1.5);
+        pL.position.set(wingX - porchW / 2 + 0.4, plinthH + 1.38, d / 2 + 1.5);
         const pR = pL.clone();
-        pR.position.x = porchW / 2 - 0.4;
-        wing.add(pL, pR);
+        pR.position.x = wingX + porchW / 2 - 0.4;
+        shellFloor1.add(pL, pR);
 
-        // Golden emblem crest on facade
+        // Golden emblem crest on Floor 3 facade
         const crest = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.75, 0)), goldMat);
-        crest.position.set(0, h - 1.15, d / 2 + 0.25);
+        crest.position.set(wingX, h - 1.15, d / 2 + 0.25);
         crest.scale.set(1, 1.2, 0.35);
-        wing.add(crest);
+        shellFloor3.add(crest);
 
         // Maroon hip roof + ridge
         const roofH = 3.2;
         const roof = new THREE.Mesh(track(createHipRoofGeometry(wingW, roofH, d, 0.9)), roofMat);
-        roof.position.y = h;
+        roof.position.set(wingX, h, 0);
         roof.castShadow = true;
         roof.receiveShadow = true;
-        wing.add(roof);
+        roofsGroup.add(roof);
 
         const ridgeLen = Math.max(1, wingW - d);
         const ridge = new THREE.Mesh(track(new THREE.BoxGeometry(ridgeLen, 0.32, 0.45)), plinthMat);
-        ridge.position.y = h + roofH;
-        wing.add(ridge);
-
-        group.add(wing);
+        ridge.position.set(wingX, h + roofH, 0);
+        roofsGroup.add(ridge);
       });
 
       // 3-story Connecting Walkway Bridge between the twin buildings
-      // Ground-level open breezeway columns + walkway
-      const bridgeColGeo = track(new THREE.CylinderGeometry(0.24, 0.28, 3.2, 8));
+      // Floor 1 breezeway columns + recessed ground passage
+      const bridgeColGeo = track(new THREE.CylinderGeometry(0.24, 0.28, floorH, 8));
       for (const bx of [-1.8, 1.8]) {
         for (const bz of [-bridgeD / 2 + 0.45, bridgeD / 2 - 0.45]) {
           const col = new THREE.Mesh(bridgeColGeo, wallMat);
-          col.position.set(bx, plinthH + 1.6, bz);
+          col.position.set(bx, plinthH + floorH / 2, bz);
           col.castShadow = true;
-          group.add(col);
+          shellFloor1.add(col);
         }
       }
-
-      // Upper 2nd & 3rd floor enclosed skybridge corridor + roof
-      const bridgeBodyH = bodyH - 3.2;
-      const bridgeBody = new THREE.Mesh(
-        track(new THREE.BoxGeometry(bridgeW, bridgeBodyH, bridgeD)),
+      const bridgeWallF1 = new THREE.Mesh(
+        track(new THREE.BoxGeometry(bridgeW, floorH, bridgeD - 1.2)),
         wallMat,
       );
-      bridgeBody.position.y = plinthH + 3.2 + bridgeBodyH / 2;
-      bridgeBody.castShadow = true;
-      bridgeBody.receiveShadow = true;
-      group.add(bridgeBody);
+      bridgeWallF1.position.set(0, plinthH + floorH / 2, -0.3);
+      bridgeWallF1.castShadow = true;
+      shellFloor1.add(bridgeWallF1);
 
-      // Continuous glass windows on Floor 2 & Floor 3 of the connecting bridge
-      const bridgeWinGeo = track(
-        new THREE.BoxGeometry(bridgeW - 0.4, (bridgeBodyH / 2) * 0.48, bridgeD + 0.16),
-      );
-      for (let f = 0; f < 2; f++) {
-        const bw = new THREE.Mesh(bridgeWinGeo, mainWindowMat);
-        bw.position.y = plinthH + 3.2 + (bridgeBodyH / 2) * (f + 0.55);
-        group.add(bw);
-      }
+      // Floor 2 & Floor 3 enclosed skybridge segments
+      const bridgeSegGeo = track(new THREE.BoxGeometry(bridgeW, floorH, bridgeD));
+      const bridgeWinGeo = track(new THREE.BoxGeometry(bridgeW - 0.4, floorH * 0.48, bridgeD + 0.16));
+      [1, 2].forEach((f) => {
+        const fy = plinthH + floorH * (f + 0.5);
+        const bSeg = new THREE.Mesh(bridgeSegGeo, wallMat);
+        bSeg.position.y = fy;
+        bSeg.castShadow = true;
+        bSeg.receiveShadow = true;
+
+        const bWin = new THREE.Mesh(bridgeWinGeo, mainWindowMat);
+        bWin.position.y = fy + floorH * 0.05;
+
+        floorShells[f].add(bSeg, bWin);
+      });
 
       // Connecting maroon roof over the bridge
       const bridgeRoof = new THREE.Mesh(
@@ -375,7 +420,313 @@ export function buildAllCampusBuildings(
       );
       bridgeRoof.position.y = h;
       bridgeRoof.castShadow = true;
-      group.add(bridgeRoof);
+      roofsGroup.add(bridgeRoof);
+
+      // --- Cutaway Interior Builder for Floors 1, 2, 3 ---
+      const floorTileMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: 0.78, metalness: 0.02 }),
+      );
+      const interiorWallMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72, metalness: 0.04 }),
+      );
+      const woodDeskMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.55, metalness: 0.05 }),
+      );
+      const walnutMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.45, metalness: 0.08 }),
+      );
+      const stairStepMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6, metalness: 0.05 }),
+      );
+      const chairBlueMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.65, metalness: 0.05 }),
+      );
+      const screenGlowMat = track(
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: new THREE.Color(0x0284c7),
+          emissiveIntensity: 0.6,
+          roughness: 0.25,
+        }),
+      );
+
+      const roomPadMap = new Map<string, { mat: THREE.MeshStandardMaterial; isStairs: boolean }>();
+
+      const buildStaircase = (parent: THREE.Group, cx: number, baseY: number, slotW: number) => {
+        const steps = 8;
+        const stepW = Math.min(1.5, slotW * 0.72);
+        const totalRise = 2.55;
+        const totalRun = 5.4;
+        for (let s = 0; s < steps; s++) {
+          const frac = (s + 1) / steps;
+          const step = new THREE.Mesh(
+            track(new THREE.BoxGeometry(stepW, totalRise / steps, totalRun / steps + 0.05)),
+            stairStepMat,
+          );
+          step.position.set(cx, baseY + frac * totalRise - (totalRise / steps) * 0.5, 2.5 - frac * totalRun);
+          step.castShadow = true;
+          parent.add(step);
+        }
+        // Handrail
+        const rail = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.08, 0.08, 5.6)),
+          darkMetalMat,
+        );
+        rail.position.set(cx + stepW / 2 - 0.05, baseY + totalRise * 0.6 + 0.5, -0.2);
+        rail.rotation.x = Math.atan2(totalRise, totalRun);
+        parent.add(rail);
+      };
+
+      const buildOfficeDesk = (parent: THREE.Group, cx: number, baseY: number, cz = 0.2) => {
+        const deskTop = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.08, 0.75)), woodDeskMat);
+        deskTop.position.set(cx, baseY + 0.72, cz);
+        deskTop.castShadow = true;
+        const deskBase = new THREE.Mesh(track(new THREE.BoxGeometry(1.25, 0.68, 0.6)), woodDeskMat);
+        deskBase.position.set(cx, baseY + 0.34, cz);
+        const monitor = new THREE.Mesh(track(new THREE.BoxGeometry(0.55, 0.36, 0.06)), darkMetalMat);
+        monitor.position.set(cx, baseY + 0.96, cz + 0.14);
+        const chair = new THREE.Mesh(track(new THREE.BoxGeometry(0.48, 0.55, 0.48)), chairBlueMat);
+        chair.position.set(cx, baseY + 0.38, cz - 0.68);
+        parent.add(deskTop, deskBase, monitor, chair);
+      };
+
+      const buildInteriorFloor = (
+        floorIdx: 0 | 1 | 2,
+        interiorGroup: THREE.Group,
+        floorPlanSlots: NonNullable<CampusBuilding['floorPlans']>[number]['slots'],
+      ) => {
+        const baseY = plinthH + floorIdx * floorH;
+        const innerW = w - 0.4;
+        const innerD = d - 0.4;
+
+        // Clean floor slab
+        const slab = new THREE.Mesh(track(new THREE.BoxGeometry(innerW, 0.16, innerD)), floorTileMat);
+        slab.position.set(0, baseY + 0.08, 0);
+        slab.receiveShadow = true;
+        interiorGroup.add(slab);
+
+        // Low front glass-curb so interior is unobstructed from front, plus taller rear wall & side walls
+        const backWall = new THREE.Mesh(
+          track(new THREE.BoxGeometry(innerW, 2.35, 0.2)),
+          interiorWallMat,
+        );
+        backWall.position.set(0, baseY + 1.25, -innerD / 2 + 0.1);
+        backWall.castShadow = true;
+        interiorGroup.add(backWall);
+
+        const frontCurb = new THREE.Mesh(
+          track(new THREE.BoxGeometry(innerW, 0.42, 0.18)),
+          interiorWallMat,
+        );
+        frontCurb.position.set(0, baseY + 0.29, innerD / 2 - 0.09);
+        interiorGroup.add(frontCurb);
+
+        const leftEndWall = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.2, 2.35, innerD)),
+          interiorWallMat,
+        );
+        leftEndWall.position.set(-innerW / 2 + 0.1, baseY + 1.25, 0);
+        const rightEndWall = leftEndWall.clone();
+        rightEndWall.position.x = innerW / 2 - 0.1;
+        interiorGroup.add(leftEndWall, rightEndWall);
+
+        // Compute left-to-right slots across X = [-innerW/2 .. +innerW/2]
+        const totalSpan = floorPlanSlots.reduce((acc, s) => acc + (s.span ?? 1), 0);
+        let cursorX = -innerW / 2;
+
+        floorPlanSlots.forEach((slot, idx) => {
+          const slotW = ((slot.span ?? 1) / totalSpan) * innerW;
+          const cx = cursorX + slotW / 2;
+          const isStairs = slot.type === 'stairs';
+
+          // Room highlightable floor pad
+          const padMat = track(
+            new THREE.MeshStandardMaterial({
+              color: isStairs ? 0xfef3c7 : 0xe2e8f0,
+              roughness: 0.7,
+              metalness: 0.05,
+              emissive: new THREE.Color(0x000000),
+              emissiveIntensity: 0,
+            }),
+          );
+          roomPadMap.set(slot.id, { mat: padMat, isStairs });
+
+          const padMesh = new THREE.Mesh(
+            track(new THREE.BoxGeometry(Math.max(0.4, slotW - 0.22), 0.04, innerD - 0.5)),
+            padMat,
+          );
+          padMesh.position.set(cx, baseY + 0.18, 0);
+          padMesh.receiveShadow = true;
+          interiorGroup.add(padMesh);
+
+          // Partition wall to the left of each slot (except first)
+          if (idx > 0) {
+            const partWall = new THREE.Mesh(
+              track(new THREE.BoxGeometry(0.14, 2.05, innerD - 0.45)),
+              interiorWallMat,
+            );
+            partWall.position.set(cursorX, baseY + 1.1, -0.05);
+            partWall.castShadow = true;
+            interiorGroup.add(partWall);
+          }
+
+          // Furniture by room role
+          if (isStairs) {
+            buildStaircase(interiorGroup, cx, baseY + 0.16, slotW);
+          } else if (slot.id === 'm-1-vip' || slot.id === 'm-2-online-meet') {
+            const tblW = Math.min(3.0, slotW * 0.65);
+            const tbl = new THREE.Mesh(track(new THREE.BoxGeometry(tblW, 0.1, 1.5)), walnutMat);
+            tbl.position.set(cx, baseY + 0.85, 0.2);
+            tbl.castShadow = true;
+            const leg = new THREE.Mesh(
+              track(new THREE.BoxGeometry(tblW * 0.65, 0.65, 0.6)),
+              darkMetalMat,
+            );
+            leg.position.set(cx, baseY + 0.48, 0.2);
+            interiorGroup.add(tbl, leg);
+            for (const sz of [-0.95, 1.35]) {
+              for (const sx of [-tblW * 0.28, tblW * 0.28]) {
+                const c = new THREE.Mesh(
+                  track(new THREE.BoxGeometry(0.42, 0.55, 0.42)),
+                  chairBlueMat,
+                );
+                c.position.set(cx + sx, baseY + 0.45, sz);
+                interiorGroup.add(c);
+              }
+            }
+            if (slot.id === 'm-2-online-meet') {
+              const wallTv = new THREE.Mesh(
+                track(new THREE.BoxGeometry(Math.min(2.6, slotW * 0.68), 1.2, 0.1)),
+                screenGlowMat,
+              );
+              wallTv.position.set(cx, baseY + 1.55, -innerD / 2 + 0.28);
+              interiorGroup.add(wallTv);
+            }
+          } else if (slot.id === 'm-2-director') {
+            // Executive Director suite
+            const execDesk = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 0.78, 0.95)), walnutMat);
+            execDesk.position.set(cx, baseY + 0.55, 0.2);
+            execDesk.castShadow = true;
+            const execChair = new THREE.Mesh(
+              track(new THREE.BoxGeometry(0.62, 0.82, 0.58)),
+              roofMat,
+            );
+            execChair.position.set(cx, baseY + 0.58, -0.75);
+            interiorGroup.add(execDesk, execChair);
+          } else if (slot.id === 'm-2-vp-academic') {
+            // 4 sub-unit stations: งานหลักสูตร งานวิชาการ งานวัดผล งานทวิภาคี
+            for (const ox of [-1.1, 1.1]) {
+              for (const oz of [-1.2, 1.2]) {
+                buildOfficeDesk(interiorGroup, cx + ox, baseY + 0.16, oz);
+              }
+            }
+          } else if (slot.id === 'm-3-av') {
+            // 3rd Floor Audio-Visual Auditorium (ห้องโสตทัศนศึกษา)
+            const screenFrame = new THREE.Mesh(
+              track(new THREE.BoxGeometry(12.5, 2.0, 0.18)),
+              darkMetalMat,
+            );
+            screenFrame.position.set(0, baseY + 1.45, -innerD / 2 + 0.32);
+            const screenFace = new THREE.Mesh(
+              track(new THREE.BoxGeometry(11.8, 1.65, 0.08)),
+              screenGlowMat,
+            );
+            screenFace.position.set(0, baseY + 1.45, -innerD / 2 + 0.42);
+            const podium = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 1.05, 0.7)), walnutMat);
+            podium.position.set(-4.5, baseY + 0.7, -2.5);
+            interiorGroup.add(screenFrame, screenFace, podium);
+
+            // Rows of auditorium seating
+            const rowCount = 3;
+            for (let r = 0; r < rowCount; r++) {
+              const rowBench = new THREE.Mesh(
+                track(new THREE.BoxGeometry(16, 0.55 + r * 0.18, 0.9)),
+                chairBlueMat,
+              );
+              rowBench.position.set(0, baseY + 0.42 + r * 0.09, -0.5 + r * 1.75);
+              rowBench.castShadow = true;
+              interiorGroup.add(rowBench);
+            }
+          } else {
+            buildOfficeDesk(interiorGroup, cx, baseY + 0.16, 0.15);
+          }
+
+          // Readable Thai plaque above the room
+          const signTex = track(
+            createInteriorRoomSignTexture(slot.shortName, isStairs, maxAnisotropy),
+          );
+          const signMat = track(
+            new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }),
+          );
+          const signW = slot.id === 'm-3-av' ? 8.2 : Math.max(2.0, Math.min(3.5, slotW * 0.92));
+          const signH = signW * (160 / 512);
+          const signMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(signW, signH)), signMat);
+          signMesh.position.set(cx, baseY + 2.65, 0.5);
+          signMesh.rotation.x = -Math.PI / 5;
+          interiorGroup.add(signMesh);
+
+          cursorX += slotW;
+        });
+      };
+
+      const plans = b.floorPlans ?? [];
+      const f1Plan = plans.find((p) => p.floor === 1);
+      const f2Plan = plans.find((p) => p.floor === 2);
+      const f3Plan = plans.find((p) => p.floor === 3);
+      if (f1Plan) buildInteriorFloor(0, interiorFloor1, f1Plan.slots);
+      if (f2Plan) buildInteriorFloor(1, interiorFloor2, f2Plan.slots);
+      if (f3Plan) buildInteriorFloor(2, interiorFloor3, f3Plan.slots);
+
+      adminCutaway = {
+        setFloor: (floor) => {
+          if (floor === null) {
+            shellFloor1.visible = true;
+            shellFloor2.visible = true;
+            shellFloor3.visible = true;
+            roofsGroup.visible = true;
+            interiorFloor1.visible = false;
+            interiorFloor2.visible = false;
+            interiorFloor3.visible = false;
+          } else if (floor === 1) {
+            shellFloor1.visible = false;
+            shellFloor2.visible = false;
+            shellFloor3.visible = false;
+            roofsGroup.visible = false;
+            interiorFloor1.visible = true;
+            interiorFloor2.visible = false;
+            interiorFloor3.visible = false;
+          } else if (floor === 2) {
+            shellFloor1.visible = true;
+            shellFloor2.visible = false;
+            shellFloor3.visible = false;
+            roofsGroup.visible = false;
+            interiorFloor1.visible = false;
+            interiorFloor2.visible = true;
+            interiorFloor3.visible = false;
+          } else {
+            shellFloor1.visible = true;
+            shellFloor2.visible = true;
+            shellFloor3.visible = false;
+            roofsGroup.visible = false;
+            interiorFloor1.visible = false;
+            interiorFloor2.visible = false;
+            interiorFloor3.visible = true;
+          }
+        },
+        setHighlightedRoom: (roomId) => {
+          roomPadMap.forEach((entry, id) => {
+            if (roomId && id === roomId) {
+              entry.mat.color.setHex(0x60a5fa);
+              entry.mat.emissive.setHex(0x2563eb);
+              entry.mat.emissiveIntensity = 0.55;
+            } else {
+              entry.mat.color.setHex(entry.isStairs ? 0xfef3c7 : 0xe2e8f0);
+              entry.mat.emissive.setHex(0x000000);
+              entry.mat.emissiveIntensity = 0;
+            }
+          });
+        },
+      };
     } else if (b.style === 'workshop-L') {
       // H: L-shaped workshop building
       const plinthH = 0.5;
@@ -1293,6 +1644,7 @@ export function buildAllCampusBuildings(
     waterMeshes,
     flagMesh,
     slidingGateLeaf,
+    adminCutaway,
     disposables,
   };
 }

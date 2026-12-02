@@ -460,3 +460,91 @@ export function createRicePaddyTexture(maxAnisotropy: number): THREE.CanvasTextu
   tex.repeat.set(16, 16);
   return tex;
 }
+
+export function createInteriorRoomSignTexture(
+  label: string,
+  isStairs: boolean,
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+
+  const drawLabel = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Clean high-contrast plaque
+    ctx.fillStyle = isStairs ? '#92400e' : '#1e293b';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = isStairs ? '#fcd34d' : '#60a5fa';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+
+    // Word-wrap up to 2 lines cleanly so long Thai room titles fit legibly
+    const maxWidth = canvas.width - 44;
+    let fontSize = 40;
+    const splitTwoLines = (text: string): string[] => {
+      if (ctx.measureText(text).width <= maxWidth) return [text];
+      const mid = Math.floor(text.length / 2);
+      // Prefer splitting around space or Thai word boundaries near middle
+      let best = mid;
+      let bestDist = 999;
+      for (let i = 3; i < text.length - 3; i++) {
+        if (text[i] === ' ' || text[i] === 'ฯ') {
+          const d = Math.abs(i - mid);
+          if (d < bestDist) {
+            bestDist = d;
+            best = i + 1;
+          }
+        }
+      }
+      const line1 = text.slice(0, best).trim();
+      const line2 = text.slice(best).trim();
+      return line2 ? [line1, line2] : [line1];
+    };
+
+    ctx.font = `700 ${fontSize}px "Prompt", "Sarabun", sans-serif`;
+    let lines = splitTwoLines(label);
+    while (
+      lines.some((ln) => ctx.measureText(ln).width > maxWidth) &&
+      fontSize > 24
+    ) {
+      fontSize -= 2;
+      ctx.font = `700 ${fontSize}px "Prompt", "Sarabun", sans-serif`;
+      lines = splitTwoLines(label);
+    }
+
+    ctx.fillStyle = isStairs ? '#fef3c7' : '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    if (lines.length === 1) {
+      const w = ctx.measureText(lines[0]).width;
+      ctx.fillText(lines[0], Math.round((canvas.width - w) / 2), canvas.height / 2);
+    } else {
+      const lineGap = fontSize * 1.18;
+      const startY = canvas.height / 2 - lineGap / 2;
+      lines.forEach((ln, idx) => {
+        const w = ctx.measureText(ln).width;
+        ctx.fillText(ln, Math.round((canvas.width - w) / 2), startY + idx * lineGap);
+      });
+    }
+  };
+
+  drawLabel();
+  const tex = finalizeTexture(canvas, maxAnisotropy);
+
+  if (typeof document !== 'undefined' && document.fonts) {
+    void Promise.all([
+      document.fonts.load('700 40px "Prompt"').catch(() => []),
+      document.fonts.ready,
+    ]).then(() => {
+      drawLabel();
+      tex.needsUpdate = true;
+    });
+  }
+
+  return tex;
+}

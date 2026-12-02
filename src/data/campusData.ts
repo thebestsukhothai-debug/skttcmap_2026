@@ -36,6 +36,22 @@ export interface CampusBuilding {
   description: string;
   floors?: number;
   hasNightLights?: boolean;
+  floorPlans?: BuildingFloorPlan[];
+}
+
+export interface FloorPlanSlot {
+  id: string;
+  type: 'room' | 'stairs';
+  name: string;
+  shortName: string;
+  details?: string[];
+  span?: number;
+}
+
+export interface BuildingFloorPlan {
+  floor: 1 | 2 | 3;
+  label: string;
+  slots: FloorPlanSlot[];
 }
 
 export const CAMPUS_BUILDINGS: CampusBuilding[] = [
@@ -298,9 +314,178 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
     labelOffsetY: 16,
     cameraOffset: [-22, 22, 34],
     subRooms: [
-      'อาคารแฝด 3 ชั้น (ฝั่งตะวันตก และ ฝั่งตะวันออก)',
-      'ทางเชื่อมอาคาร 3 ชั้นระหว่างอาคารแฝด',
-      'สำนักงานผู้อำนวยการ งานทะเบียน และฝ่ายบริหาร',
+      'ชั้น 1 (ซ้าย→ขวา): ศูนย์ดิจิทัลฯ · บันได · งานปกครอง · งานกิจกรรม · รองฯ กิจการฯ · แนะแนว · อวท. · ประกันและวิจัย · ประชุม VIP · บันได · แผนงานและงบประมาณ',
+      'ชั้น 2 (ซ้าย→ขวา): รองฯ ทรัพยากร · บันได · บัญชีการเงิน · สารบรรณ · ผู้อำนวยการ · รองฯ วิชาการ (หลักสูตร/วิชาการ/วัดผล/ทวิภาคี) · ทะเบียน · บันได · ประชุมออนไลน์',
+      'ชั้น 3: ห้องโสตทัศนศึกษา',
+    ],
+    floorPlans: [
+      {
+        floor: 1,
+        label: 'ชั้น 1',
+        slots: [
+          {
+            id: 'm-1-digital',
+            type: 'room',
+            name: 'ห้องงานศูนย์ดิจิทัลและสื่อสารองค์กร',
+            shortName: 'ศูนย์ดิจิทัลและสื่อสารองค์กร',
+            span: 1.25,
+          },
+          {
+            id: 'm-1-stair-l',
+            type: 'stairs',
+            name: 'ทางขึ้นลงบันได (ฝั่งซ้าย)',
+            shortName: 'ทางขึ้นลงบันได',
+            span: 0.7,
+          },
+          {
+            id: 'm-1-discipline',
+            type: 'room',
+            name: 'ห้องงานปกครอง',
+            shortName: 'งานปกครอง',
+            span: 0.95,
+          },
+          {
+            id: 'm-1-activity',
+            type: 'room',
+            name: 'ห้องงานกิจกรรม',
+            shortName: 'งานกิจกรรม',
+            span: 0.95,
+          },
+          {
+            id: 'm-1-vp-student',
+            type: 'room',
+            name: 'ห้องรองฯ ฝ่ายกิจการนักเรียนนักศึกษา',
+            shortName: 'รองฯ กิจการนักเรียนฯ',
+            span: 1.15,
+          },
+          {
+            id: 'm-1-guidance',
+            type: 'room',
+            name: 'ห้องงานแนะแนว',
+            shortName: 'งานแนะแนว',
+            span: 0.95,
+          },
+          {
+            id: 'm-1-aft',
+            type: 'room',
+            name: 'ห้อง อวท.',
+            shortName: 'ห้อง อวท.',
+            span: 0.85,
+          },
+          {
+            id: 'm-1-qa-research',
+            type: 'room',
+            name: 'ห้องงานประกันและงานวิจัย',
+            shortName: 'ประกันและงานวิจัย',
+            span: 1.15,
+          },
+          {
+            id: 'm-1-vip',
+            type: 'room',
+            name: 'ห้องประชุม VIP',
+            shortName: 'ห้องประชุม VIP',
+            span: 1.35,
+          },
+          {
+            id: 'm-1-stair-r',
+            type: 'stairs',
+            name: 'ทางขึ้นลงบันได (ฝั่งขวา)',
+            shortName: 'ทางขึ้นลงบันได',
+            span: 0.7,
+          },
+          {
+            id: 'm-1-planning',
+            type: 'room',
+            name: 'ห้องแผนงานและงบประมาณ',
+            shortName: 'แผนงานและงบประมาณ',
+            span: 1.25,
+          },
+        ],
+      },
+      {
+        floor: 2,
+        label: 'ชั้น 2',
+        slots: [
+          {
+            id: 'm-2-vp-resource',
+            type: 'room',
+            name: 'ห้องรองฯ ฝ่ายทรัพยากร',
+            shortName: 'รองฯ ฝ่ายทรัพยากร',
+            span: 1.3,
+          },
+          {
+            id: 'm-2-stair-l',
+            type: 'stairs',
+            name: 'ทางขึ้นลงบันได (ฝั่งซ้าย)',
+            shortName: 'ทางขึ้นลงบันได',
+            span: 0.7,
+          },
+          {
+            id: 'm-2-finance',
+            type: 'room',
+            name: 'ห้องบัญชีการเงิน',
+            shortName: 'บัญชีการเงิน',
+            span: 1.15,
+          },
+          {
+            id: 'm-2-saraban',
+            type: 'room',
+            name: 'ห้องสารบรรณ',
+            shortName: 'สารบรรณ',
+            span: 1.05,
+          },
+          {
+            id: 'm-2-director',
+            type: 'room',
+            name: 'ห้องผู้อำนวยการ',
+            shortName: 'ห้องผู้อำนวยการ',
+            span: 1.35,
+          },
+          {
+            id: 'm-2-vp-academic',
+            type: 'room',
+            name: 'ห้องรองฯ ฝ่ายวิชาการ',
+            shortName: 'รองฯ ฝ่ายวิชาการ',
+            details: ['งานหลักสูตร', 'งานวิชาการ', 'งานวัดผล', 'งานทวิภาคี'],
+            span: 1.65,
+          },
+          {
+            id: 'm-2-registrar',
+            type: 'room',
+            name: 'ห้องทะเบียน',
+            shortName: 'ห้องทะเบียน',
+            span: 1.15,
+          },
+          {
+            id: 'm-2-stair-r',
+            type: 'stairs',
+            name: 'ทางขึ้นลงบันได (ฝั่งขวา)',
+            shortName: 'ทางขึ้นลงบันได',
+            span: 0.7,
+          },
+          {
+            id: 'm-2-online-meet',
+            type: 'room',
+            name: 'ห้องประชุมออนไลน์',
+            shortName: 'ประชุมออนไลน์',
+            span: 1.3,
+          },
+        ],
+      },
+      {
+        floor: 3,
+        label: 'ชั้น 3',
+        slots: [
+          {
+            id: 'm-3-av',
+            type: 'room',
+            name: 'ห้องโสตทัศนศึกษา',
+            shortName: 'ห้องโสตทัศนศึกษา',
+            details: ['ห้องโสตทัศนศึกษาและการประชุมชั้น 3'],
+            span: 4,
+          },
+        ],
+      },
     ],
     description:
       'อาคารบริหารหลักแบบแฝด 3 ชั้นสองหลัง หลังคาสีแดงเลือดหมู เชื่อมต่อถึงกันด้วยทางเชื่อมอาคาร 3 ชั้น อยู่ด้านขวาใกล้ทางเข้าหลัก',
