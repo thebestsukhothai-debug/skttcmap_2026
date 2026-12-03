@@ -13,6 +13,13 @@ import {
   createLightPoolTexture,
   createRicePaddyTexture,
 } from './textures';
+import {
+  buildStudentCharacter,
+  StudentCharacterRig,
+  StudentGender,
+} from './studentCharacter';
+
+export type { StudentGender } from './studentCharacter';
 
 export interface ProjectedLabel {
   id: string;
@@ -75,10 +82,20 @@ interface FootballPlayer {
   stridePhase: number;
 }
 
+interface WalkCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  isEastGate?: boolean;
+}
+
 // Reusable scratch math objects (zero GC in render loop)
 const _vec3 = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
+const _walkCamIdealPos = new THREE.Vector3();
+const _walkCamIdealLook = new THREE.Vector3();
 const _skyColorDay = new THREE.Color('#87ceeb');
 const _skyColorSunset = new THREE.Color('#fb923c');
 const _skyColorNight = new THREE.Color('#0b132b');
@@ -137,6 +154,23 @@ export class CampusScene {
   private lastHeadingDeg = -999;
   private frameId = 0;
   private disposed = false;
+
+  // Third-person walking student state
+  private walkMode = false;
+  private studentGender: StudentGender = 'male';
+  private studentRig!: StudentCharacterRig;
+  private walkPos = new THREE.Vector3(-2, 0.08, 102);
+  private walkVel = new THREE.Vector2(0, 0);
+  private walkCharYaw = Math.PI; // Facing North (-Z) into campus
+  private walkCamYaw = 0; // Chase camera behind student (+Z looking -Z)
+  private walkCamPitch = 0.28;
+  private walkCamDist = 6.8;
+  private walkKeys: Record<string, boolean> = {};
+  private walkJoystick = { x: 0, y: 0 };
+  private walkSprinting = false;
+  private walkDragPointerId: number | null = null;
+  private walkLastDrag = { x: 0, y: 0 };
+  private walkColliders: WalkCollider[] = [];
 
   private labelSnapshots: ProjectedLabel[] = CAMPUS_BUILDINGS.map((b) => ({
     id: b.id,
@@ -247,6 +281,7 @@ export class CampusScene {
     this.buildHighwayCars();
     this.buildPondFish();
     this.buildFootballMatch();
+    this.buildWalkCharacterAndColliders();
 
     this.applyAtmosphere(this.currentTimeOfDay);
     this.updateCompassHeading();
@@ -1124,6 +1159,192 @@ export class CampusScene {
     this.scene.add(this.soccerBall);
   }
 
+  private buildWalkCharacterAndColliders() {
+    this.studentRig = buildStudentCharacter(this.studentGender);
+    this.studentRig.root.position.copy(this.walkPos);
+    this.studentRig.root.rotation.y = this.walkCharYaw;
+    this.studentRig.root.visible = false;
+    this.scene.add(this.studentRig.root);
+    this.disposables.push(this.studentRig);
+
+    const walkableIds = new Set(['R', 'T', 'S', 'O', 'Q', 'FLAGPOLE', 'GATE', 'EAST_GATE', 'BUDDHA', 'LAGOON']);
+    for (const b of CAMPUS_BUILDINGS) {
+      if (walkableIds.has(b.id)) continue;
+      const [bx, , bz] = b.position;
+      const [bw, , bd] = b.size;
+      const pad = 0.35;
+      this.walkColliders.push({
+        minX: bx - bw / 2 - pad,
+        maxX: bx + bw / 2 + pad,
+        minZ: bz - bd / 2 - pad,
+        maxZ: bz + bd / 2 + pad,
+      });
+    }
+
+    // Small pedestal colliders for open landmarks so player can walk around them naturally
+    this.walkColliders.push(
+      { minX: -32.2, maxX: -27.8, minZ: 88.8, maxZ: 93.2 }, // Q: Phra Witsanukam statue pedestal
+      { minX: -15.8, maxX: -12.2, minZ: 51.2, maxZ: 54.8 }, // BUDDHA pedestal
+      { minX: 30.2, maxX: 33.8, minZ: -3.2, maxZ: -0.8 }, // FLAGPOLE base
+      // Front entrance pillars & signboard plinth
+      { minX: -10.3, maxX: -8.1, minZ: 111.9, maxZ: 114.1 }, // Gate West Pillar
+      { minX: 4.1, maxX: 6.3, minZ: 111.9, maxZ: 114.1 }, // Gate East Pillar
+      { minX: 6.5, maxX: 18.5, minZ: 113.3, maxZ: 114.8 }, // College Signboard plinth
+      // Front boundary walls (Z = 113)
+      { minX: -68.5, maxX: -9.8, minZ: 112.4, maxZ: 113.6 },
+      { minX: 5.8, maxX: 55.2, minZ: 112.4, maxZ: 113.6 },
+      { minX: 62.8, maxX: 69.5, minZ: 112.4, maxZ: 113.6 },
+      // East sliding gate (blocks only when closed)
+      { minX: 55.2, maxX: 62.8, minZ: 112.4, maxZ: 113.6, isEastGate: true },
+      // Water ponds
+      { minX: -15.8, maxX: 17.8, minZ: -95.8, maxZ: -50.2 }, // Central Lagoon
+      { minX: 8.2, maxX: 55.8, minZ: 84.2, maxZ: 105.8 }, // Front SE Pond
+    );
+  }
+
+  private getGroundHeightAt(x: number, z: number): number {
+    if (x >= 14 && x <= 50 && z >= 5 && z <= 53) return 0.28; // Football pitch R
+    if (x >= 31 && x <= 49 && z >= -112 && z <= -88) return 0.24; // Futsal T
+    if (x >= -19.5 && x <= -8.5 && z >= -7 && z <= 15) return 0.2; // Takraw S
+    if (x >= -49 && x <= -11 && z >= 79 && z <= 103) return 0.2; // Plaza Q
+    return 0.08;
+  }
+
+  private resolveWalkCollisions(x: number, z: number, radius = 0.48): { x: number; z: number } {
+    let rx = THREE.MathUtils.clamp(x, -66.5, 67.5);
+    let rz = THREE.MathUtils.clamp(z, -124, 136);
+
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.walkColliders.length; i++) {
+        const c = this.walkColliders[i];
+        if (c.isEastGate && this.eastGateOpen) continue;
+
+        const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
+        const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
+        const dx = rx - closestX;
+        const dz = rz - closestZ;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < radius * radius) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            rx += (dx / dist) * push;
+            rz += (dz / dist) * push;
+          } else {
+            // Inside AABB fallback: push out along nearest edge
+            const dLeft = Math.abs(rx - c.minX);
+            const dRight = Math.abs(c.maxX - rx);
+            const dTop = Math.abs(rz - c.minZ);
+            const dBot = Math.abs(c.maxZ - rz);
+            const m = Math.min(dLeft, dRight, dTop, dBot);
+            if (m === dLeft) rx = c.minX - radius;
+            else if (m === dRight) rx = c.maxX + radius;
+            else if (m === dTop) rz = c.minZ - radius;
+            else rz = c.maxZ + radius;
+          }
+        }
+      }
+    }
+
+    return { x: rx, z: rz };
+  }
+
+  public setWalkMode(enabled: boolean) {
+    if (!this.hasWebGL) return;
+    if (this.walkMode === enabled) return;
+
+    this.walkMode = enabled;
+    this.studentRig.root.visible = enabled;
+    this.controls.enabled = !enabled;
+    this.walkVel.set(0, 0);
+    this.walkJoystick.x = 0;
+    this.walkJoystick.y = 0;
+    this.walkDragPointerId = null;
+
+    if (enabled) {
+      this.isFlying = false;
+      this.builtAssets.adminCutaway?.setFloor(null);
+      this.builtAssets.adminCutaway?.setHighlightedRoom(null);
+
+      const safe = this.resolveWalkCollisions(this.walkPos.x, this.walkPos.z);
+      this.walkPos.set(safe.x, this.getGroundHeightAt(safe.x, safe.z), safe.z);
+      this.studentRig.root.position.copy(this.walkPos);
+      this.studentRig.root.rotation.y = this.walkCharYaw;
+      this.controls.target.set(this.walkPos.x, this.walkPos.y + 1.55, this.walkPos.z);
+    } else {
+      this.focusBuilding(null);
+    }
+  }
+
+  public setStudentGender(gender: StudentGender) {
+    this.studentGender = gender;
+    this.studentRig?.setGender(gender);
+  }
+
+  public setWalkJoystick(x: number, y: number) {
+    this.walkJoystick.x = THREE.MathUtils.clamp(x, -1, 1);
+    this.walkJoystick.y = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public setWalkSprinting(sprinting: boolean) {
+    this.walkSprinting = sprinting;
+  }
+
+  public teleportStudentNearBuilding(id: string | null) {
+    if (!this.hasWebGL) return;
+    let tx = -2;
+    let tz = 102;
+    let faceTargetX = -2;
+    let faceTargetZ = 70;
+
+    if (id) {
+      const b = CAMPUS_BUILDINGS.find((item) => item.id === id);
+      if (b) {
+        faceTargetX = b.position[0];
+        faceTargetZ = b.position[2];
+
+        if (b.id === 'GATE') {
+          tx = -2;
+          tz = 120;
+          faceTargetX = 4;
+          faceTargetZ = 113;
+        } else if (b.id === 'EAST_GATE') {
+          tx = 59;
+          tz = 118;
+        } else if (b.id === 'LAGOON') {
+          tx = 1;
+          tz = -47;
+        } else if (b.id === 'Q' || b.id === 'R' || b.id === 'T' || b.id === 'S' || b.id === 'O') {
+          tx = b.position[0];
+          tz = b.position[2] + Math.min(8, b.size[2] * 0.3);
+        } else {
+          // Place neatly outside front (+Z) or side toward nearest campus avenue
+          const candidateZ = b.position[2] + b.size[2] / 2 + 3.2;
+          tx = b.position[0];
+          tz = candidateZ > 110 ? b.position[2] - b.size[2] / 2 - 3.2 : candidateZ;
+        }
+      }
+    }
+
+    const safe = this.resolveWalkCollisions(tx, tz);
+    this.walkPos.set(safe.x, this.getGroundHeightAt(safe.x, safe.z), safe.z);
+    this.walkVel.set(0, 0);
+
+    const lookDx = faceTargetX - this.walkPos.x;
+    const lookDz = faceTargetZ - this.walkPos.z;
+    if (lookDx * lookDx + lookDz * lookDz > 0.25) {
+      this.walkCharYaw = Math.atan2(lookDx, lookDz);
+      this.walkCamYaw = Math.atan2(-lookDx, -lookDz);
+    } else {
+      this.walkCharYaw = Math.PI;
+      this.walkCamYaw = 0;
+    }
+
+    this.studentRig.root.position.copy(this.walkPos);
+    this.studentRig.root.rotation.y = this.walkCharYaw;
+  }
+
   public setTimeOfDay(hours: number) {
     this.targetTimeOfDay = THREE.MathUtils.clamp(hours, 0, 24);
   }
@@ -1295,6 +1516,15 @@ export class CampusScene {
 
     let lastHoverCheck = 0;
     const onPointerMove = (e: PointerEvent) => {
+      if (this.walkMode && this.walkDragPointerId === e.pointerId) {
+        const dx = e.clientX - this.walkLastDrag.x;
+        const dy = e.clientY - this.walkLastDrag.y;
+        this.walkLastDrag = { x: e.clientX, y: e.clientY };
+        this.walkCamYaw -= dx * 0.0065;
+        this.walkCamPitch = THREE.MathUtils.clamp(this.walkCamPitch + dy * 0.005, 0.06, 0.85);
+        return;
+      }
+
       const now = performance.now();
       if (now - lastHoverCheck < 50) return;
       lastHoverCheck = now;
@@ -1314,9 +1544,19 @@ export class CampusScene {
 
     const onPointerDown = (e: PointerEvent) => {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (this.walkMode && this.walkDragPointerId === null) {
+        this.walkDragPointerId = e.pointerId;
+        this.walkLastDrag = { x: e.clientX, y: e.clientY };
+        canvas.style.cursor = 'grabbing';
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (this.walkDragPointerId === e.pointerId) {
+        this.walkDragPointerId = null;
+        canvas.style.cursor = 'grab';
+      }
+
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
       if (dx * dx + dy * dy > 25) return; // Dragged, not clicked
@@ -1330,6 +1570,33 @@ export class CampusScene {
       }
     };
 
+    const onPointerCancel = (e: PointerEvent) => {
+      if (this.walkDragPointerId === e.pointerId) {
+        this.walkDragPointerId = null;
+        canvas.style.cursor = 'grab';
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!this.walkMode) return;
+      this.walkCamDist = THREE.MathUtils.clamp(this.walkCamDist + e.deltaY * 0.006, 3.8, 14.0);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      this.walkKeys[e.code] = true;
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.walkKeys[e.code] = false;
+    };
+
+    const onBlur = () => {
+      this.walkKeys = {};
+      this.walkDragPointerId = null;
+    };
+
     const onContextLost = (e: Event) => {
       e.preventDefault();
       this.callbacks.onContextLost?.(true);
@@ -1339,18 +1606,28 @@ export class CampusScene {
     };
 
     window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('wheel', onWheel, { passive: true });
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
 
     this.disposables.push({
       dispose: () => {
         window.removeEventListener('resize', onResize);
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', onBlur);
         canvas.removeEventListener('pointermove', onPointerMove);
         canvas.removeEventListener('pointerdown', onPointerDown);
         canvas.removeEventListener('pointerup', onPointerUp);
+        canvas.removeEventListener('pointercancel', onPointerCancel);
+        canvas.removeEventListener('wheel', onWheel);
         canvas.removeEventListener('webglcontextlost', onContextLost);
         canvas.removeEventListener('webglcontextrestored', onContextRestored);
       },
@@ -1663,7 +1940,84 @@ export class CampusScene {
       }
     }
 
-    this.controls.update();
+    // Third-person walking student movement & smooth chase camera
+    if (this.walkMode && this.studentRig) {
+      const keyForward =
+        (this.walkKeys['KeyW'] || this.walkKeys['ArrowUp'] ? 1 : 0) -
+        (this.walkKeys['KeyS'] || this.walkKeys['ArrowDown'] ? 1 : 0);
+      const keyRight =
+        (this.walkKeys['KeyD'] || this.walkKeys['ArrowRight'] ? 1 : 0) -
+        (this.walkKeys['KeyA'] || this.walkKeys['ArrowLeft'] ? 1 : 0);
+
+      let inputX = keyRight + this.walkJoystick.x;
+      let inputY = keyForward + this.walkJoystick.y;
+      const mag = Math.hypot(inputX, inputY);
+      if (mag > 1) {
+        inputX /= mag;
+        inputY /= mag;
+      }
+
+      const isSprinting =
+        this.walkSprinting ||
+        Boolean(this.walkKeys['ShiftLeft'] || this.walkKeys['ShiftRight']) ||
+        mag > 0.88;
+      const topSpeed = isSprinting ? 10.6 : 5.8;
+
+      const sinCam = Math.sin(this.walkCamYaw);
+      const cosCam = Math.cos(this.walkCamYaw);
+      // Camera forward horizontal vector = (-sinCam, -cosCam); right vector = (cosCam, -sinCam)
+      const moveX = inputY * -sinCam + inputX * cosCam;
+      const moveZ = inputY * -cosCam + inputX * -sinCam;
+
+      const desiredVx = moveX * topSpeed;
+      const desiredVz = moveZ * topSpeed;
+      this.walkVel.x = THREE.MathUtils.damp(this.walkVel.x, desiredVx, 11, delta);
+      this.walkVel.y = THREE.MathUtils.damp(this.walkVel.y, desiredVz, 11, delta);
+
+      const nextX = this.walkPos.x + this.walkVel.x * delta;
+      const nextZ = this.walkPos.z + this.walkVel.y * delta;
+      const resolved = this.resolveWalkCollisions(nextX, nextZ);
+      this.walkPos.x = resolved.x;
+      this.walkPos.z = resolved.z;
+      this.walkPos.y = this.getGroundHeightAt(resolved.x, resolved.z);
+
+      const moveSpeed = Math.hypot(this.walkVel.x, this.walkVel.y);
+      if (moveSpeed > 0.22) {
+        const targetCharYaw = Math.atan2(this.walkVel.x, this.walkVel.y);
+        const yawDiff = Math.atan2(
+          Math.sin(targetCharYaw - this.walkCharYaw),
+          Math.cos(targetCharYaw - this.walkCharYaw),
+        );
+        this.walkCharYaw += yawDiff * Math.min(1, delta * 12);
+      }
+
+      this.studentRig.root.position.copy(this.walkPos);
+      this.studentRig.root.rotation.y = this.walkCharYaw;
+      this.studentRig.animate(elapsed, moveSpeed, 10.6);
+
+      // Update 3rd-person follow camera smoothly (no sudden snap)
+      const horizDist = Math.cos(this.walkCamPitch) * this.walkCamDist;
+      const vertDist = Math.sin(this.walkCamPitch) * this.walkCamDist;
+
+      _walkCamIdealLook.set(this.walkPos.x, this.walkPos.y + 1.55, this.walkPos.z);
+      _walkCamIdealPos.set(
+        this.walkPos.x + sinCam * horizDist,
+        Math.max(this.walkPos.y + 0.65, this.walkPos.y + 1.4 + vertDist),
+        this.walkPos.z + cosCam * horizDist,
+      );
+
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _walkCamIdealPos.x, 8.5, delta);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _walkCamIdealPos.y, 8.5, delta);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _walkCamIdealPos.z, 8.5, delta);
+
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _walkCamIdealLook.x, 12, delta);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _walkCamIdealLook.y, 12, delta);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _walkCamIdealLook.z, 12, delta);
+      this.camera.lookAt(this.controls.target);
+    } else {
+      this.controls.update();
+    }
+
     this.updateCompassHeading();
     this.renderer.render(this.scene, this.camera);
     this.updateProjectedLabels();

@@ -5,14 +5,17 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  Footprints,
   Layers,
   MapPin,
   Moon,
+  Navigation,
   RotateCcw,
   Search,
   Sun,
   Sunrise,
   Sunset,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -21,7 +24,7 @@ import {
   CampusCategory,
   FloorPlanSlot,
 } from '../data/campusData';
-import { CampusScene, ProjectedLabel } from '../scene/CampusScene';
+import { CampusScene, ProjectedLabel, StudentGender } from '../scene/CampusScene';
 
 const CATEGORY_TABS: Array<{ id: CampusCategory; label: string }> = [
   { id: 'all', label: 'ทั้งหมด' },
@@ -107,6 +110,12 @@ export default function SchoolMapApp() {
   const [eastGateOpen, setEastGateOpen] = useState<boolean>(false);
   const [adminFloor, setAdminFloor] = useState<null | 1 | 2 | 3>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [walkMode, setWalkMode] = useState<boolean>(false);
+  const [studentGender, setStudentGender] = useState<StudentGender>('male');
+  const [walkSprinting, setWalkSprinting] = useState<boolean>(false);
+  const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const joystickPadRef = useRef<HTMLDivElement | null>(null);
+  const joystickPointerId = useRef<number | null>(null);
   const [headingDeg, setHeadingDeg] = useState<number>(0);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [retryKey, setRetryKey] = useState<number>(0);
@@ -169,16 +178,69 @@ export default function SchoolMapApp() {
     return activeFloorPlan.slots.find((s) => s.id === selectedRoomId) ?? null;
   }, [activeFloorPlan, selectedRoomId]);
 
-  const handleSelectBuilding = useCallback((id: string | null) => {
-    setSelectedId(id);
-    if (id !== 'M') {
-      setAdminFloor(null);
-      setSelectedRoomId(null);
+  const handleSelectBuilding = useCallback(
+    (id: string | null) => {
+      setSelectedId(id);
+      if (id !== 'M') {
+        setAdminFloor(null);
+        setSelectedRoomId(null);
+      }
+      if (walkMode) {
+        if (id === null) {
+          setWalkMode(false);
+          sceneRef.current?.focusBuilding(null);
+        } else {
+          sceneRef.current?.teleportStudentNearBuilding(id);
+        }
+      } else {
+        sceneRef.current?.focusBuilding(id);
+      }
+      if (id && typeof window !== 'undefined' && window.innerWidth < 640) {
+        setSidebarOpen(false);
+      }
+    },
+    [walkMode],
+  );
+
+  const handleToggleWalkMode = useCallback(() => {
+    setLeftHintDismissed(true);
+    setWalkMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedId(null);
+        setAdminFloor(null);
+        setSelectedRoomId(null);
+        if (typeof window !== 'undefined' && window.innerWidth < 640) {
+          setSidebarOpen(false);
+          setTimePanelOpen(false);
+        }
+      } else {
+        setWalkSprinting(false);
+        setJoystickKnob({ x: 0, y: 0 });
+        joystickPointerId.current = null;
+        sceneRef.current?.setWalkJoystick(0, 0);
+      }
+      return next;
+    });
+  }, []);
+
+  const updateJoystickFromPointer = useCallback((clientX: number, clientY: number) => {
+    const pad = joystickPadRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 0) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
     }
-    sceneRef.current?.focusBuilding(id);
-    if (id && typeof window !== 'undefined' && window.innerWidth < 640) {
-      setSidebarOpen(false);
-    }
+    setJoystickKnob({ x: dx, y: dy });
+    // Forward is negative screen Y
+    sceneRef.current?.setWalkJoystick(dx / maxR, -dy / maxR);
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
@@ -271,6 +333,18 @@ export default function SchoolMapApp() {
   useEffect(() => {
     sceneRef.current?.setAdminHighlightedRoom(selectedRoomId);
   }, [selectedRoomId]);
+
+  useEffect(() => {
+    sceneRef.current?.setWalkMode(walkMode);
+  }, [walkMode, retryKey]);
+
+  useEffect(() => {
+    sceneRef.current?.setStudentGender(studentGender);
+  }, [studentGender, retryKey]);
+
+  useEffect(() => {
+    sceneRef.current?.setWalkSprinting(walkSprinting);
+  }, [walkSprinting]);
 
   const panelSurface = timeInfo.isNight
     ? 'bg-slate-900/92 text-slate-100 border-slate-700/80'
@@ -379,17 +453,36 @@ export default function SchoolMapApp() {
       {/* Left Collapsible Building & Department Navigation */}
       {!sidebarOpen ? (
         <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
-          <button
-            type="button"
-            onClick={handleToggleSidebar}
-            aria-expanded={false}
-            title="เปิดรายชื่อแผนกและอาคาร"
-            className={`pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
-          >
-            <Building2 className="w-4 h-4 text-blue-500 shrink-0" />
-            <span className="font-display font-semibold">รายชื่อแผนก</span>
-            <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={handleToggleSidebar}
+              aria-expanded={false}
+              title="เปิดรายชื่อแผนกและอาคาร"
+              className={`pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+            >
+              <Building2 className="w-4 h-4 text-blue-500 shrink-0" />
+              <span className="font-display font-semibold">รายชื่อแผนก</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleWalkMode}
+              aria-pressed={walkMode}
+              title="สลับโหมดตัวละครนักเรียนเดินสำรวจ (มุมมองบุคคลที่ 3)"
+              className={`pointer-events-auto flex items-center gap-1.5 px-3 py-2 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                walkMode
+                  ? 'bg-blue-600 text-white border-blue-400 hover:bg-blue-700'
+                  : panelSurface
+              }`}
+            >
+              <Footprints className={`w-4 h-4 shrink-0 ${walkMode ? 'text-amber-300' : 'text-blue-500'}`} />
+              <span className="font-display font-semibold">
+                {walkMode ? 'ออกโหมดเดิน' : 'เดินสำรวจ'}
+              </span>
+            </button>
+          </div>
 
           {showLeftHint && (
             <div
@@ -999,7 +1092,20 @@ export default function SchoolMapApp() {
               )
             )}
 
-            <div className="mt-3 flex items-center justify-end gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              {walkMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sceneRef.current?.teleportStudentNearBuilding(selectedBuilding.id);
+                    setSelectedId(null);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 cursor-pointer transition-colors"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>พานักเรียนมาจุดนี้</span>
+                </button>
+              )}
               {selectedBuilding.id === 'EAST_GATE' && (
                 <button
                   type="button"
@@ -1041,18 +1147,174 @@ export default function SchoolMapApp() {
         </div>
       )}
 
+      {/* Third-Person Student Walk Mode Controls (Virtual Thumbstick + Character Gender Dock) */}
+      {walkMode && !contextLost && (
+        <>
+          {/* Virtual Touch Thumbstick (Bottom-Left) */}
+          {!sidebarOpen && (
+            <div className="absolute bottom-4 left-4 z-20 flex flex-col items-center gap-1.5 select-none">
+              <div
+                ref={joystickPadRef}
+                role="application"
+                aria-label="ปุ่มควบคุมทิศทางการเดิน"
+                style={{ touchAction: 'none' }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  joystickPointerId.current = e.pointerId;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  updateJoystickFromPointer(e.clientX, e.clientY);
+                }}
+                onPointerMove={(e) => {
+                  if (joystickPointerId.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  updateJoystickFromPointer(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (joystickPointerId.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  joystickPointerId.current = null;
+                  setJoystickKnob({ x: 0, y: 0 });
+                  sceneRef.current?.setWalkJoystick(0, 0);
+                }}
+                onPointerCancel={(e) => {
+                  if (joystickPointerId.current !== e.pointerId) return;
+                  joystickPointerId.current = null;
+                  setJoystickKnob({ x: 0, y: 0 });
+                  sceneRef.current?.setWalkJoystick(0, 0);
+                }}
+                className={`relative w-26 h-26 sm:w-28 sm:h-28 rounded-full border-2 shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing ${
+                  timeInfo.isNight
+                    ? 'bg-slate-900/80 border-slate-600/90'
+                    : 'bg-white/80 border-slate-300/90'
+                }`}
+              >
+                <span className={`absolute top-1.5 text-[10px] font-bold ${mutedText}`}>▲</span>
+                <span className={`absolute bottom-1.5 text-[10px] font-bold ${mutedText}`}>▼</span>
+                <span className={`absolute left-2 text-[10px] font-bold ${mutedText}`}>◀</span>
+                <span className={`absolute right-2 text-[10px] font-bold ${mutedText}`}>▶</span>
+                <div
+                  style={{
+                    transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
+                  }}
+                  className="w-11 h-11 rounded-full bg-blue-600 border-2 border-white shadow-md pointer-events-none"
+                />
+              </div>
+              <span
+                className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${panelSurface}`}
+              >
+                เลื่อนเดิน · ลากจอมองรอบ
+              </span>
+            </div>
+          )}
+
+          {/* Compact Character & Walk Dock (Bottom-Center on tablet/desktop, Bottom-Right on narrow mobile) */}
+          {!selectedBuilding && (
+            <div className="absolute bottom-4 right-3 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-20 max-w-[calc(100vw-9.25rem)] sm:max-w-[calc(100vw-18rem)]">
+              <div
+                className={`flex flex-wrap items-center justify-end sm:justify-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border shadow-xl ${panelSurface}`}
+              >
+                {/* Gender Switcher */}
+                <div
+                  className={`inline-flex items-center gap-1 p-1 rounded-xl ${
+                    timeInfo.isNight ? 'bg-slate-800' : 'bg-slate-100'
+                  }`}
+                >
+                  {(
+                    [
+                      { id: 'male', label: 'นักเรียนชาย' },
+                      { id: 'female', label: 'นักเรียนหญิง' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = studentGender === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStudentGender(opt.id)}
+                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : timeInfo.isNight
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5 shrink-0" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Sprint / Run Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setWalkSprinting((v) => !v)}
+                  aria-pressed={walkSprinting}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    walkSprinting
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : timeInfo.isNight
+                        ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  {walkSprinting ? 'กำลังวิ่ง' : 'วิ่ง'}
+                </button>
+
+                {/* Return to Main Entrance */}
+                <button
+                  type="button"
+                  onClick={() => sceneRef.current?.teleportStudentNearBuilding(null)}
+                  title="ย้ายตัวละครกลับหน้าประตูทางเข้า"
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    timeInfo.isNight
+                      ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  หน้าประตู
+                </button>
+
+                {/* Exit Walk Mode */}
+                <button
+                  type="button"
+                  onClick={handleToggleWalkMode}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>ภาพรวม</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
       {/* Subtle Bottom-Right Controls Guide when no card overlaps */}
       {!selectedBuilding && (
         <div
           className={`hidden sm:flex absolute bottom-4 right-4 z-10 items-center gap-2 px-3.5 py-2 rounded-xl border text-xs shadow-md ${panelSurface}`}
         >
-          <span>ลากซ้ายเพื่อหมุน 360°</span>
-          <span aria-hidden="true">·</span>
-          <span>เลื่อนล้อเพื่อซูม</span>
-          <span aria-hidden="true">·</span>
-          <span>ลากขวาเพื่อเลื่อนมุมมอง</span>
-          <span aria-hidden="true">·</span>
-          <span>คลิกป้ายชื่ออาคารเพื่อซูมเข้าดู</span>
+          {walkMode ? (
+            <>
+              <span>W A S D / ลูกศร เดิน</span>
+              <span aria-hidden="true">·</span>
+              <span>Shift วิ่ง</span>
+              <span aria-hidden="true">·</span>
+              <span>ลากหน้าจอมองรอบตัว</span>
+            </>
+          ) : (
+            <>
+              <span>ลากซ้ายเพื่อหมุน 360°</span>
+              <span aria-hidden="true">·</span>
+              <span>เลื่อนล้อเพื่อซูม</span>
+              <span aria-hidden="true">·</span>
+              <span>ลากขวาเพื่อเลื่อนมุมมอง</span>
+              <span aria-hidden="true">·</span>
+              <span>คลิกป้ายชื่ออาคารเพื่อซูมเข้าดู</span>
+            </>
+          )}
         </div>
       )}
     </div>
