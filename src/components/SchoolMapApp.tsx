@@ -118,7 +118,7 @@ export default function SchoolMapApp() {
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const joystickPadRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerId = useRef<number | null>(null);
-  const [headingDeg, setHeadingDeg] = useState<number>(0);
+  const [headingDeg, setHeadingDeg] = useState<number>(10);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [retryKey, setRetryKey] = useState<number>(0);
   const [hintPhase, setHintPhase] = useState<'visible' | 'fading' | 'hidden'>('visible');
@@ -424,7 +424,7 @@ export default function SchoolMapApp() {
           showLabels ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        {CAMPUS_BUILDINGS.map((b) => {
+        {CAMPUS_BUILDINGS.filter((b) => b.style !== 'teacher-house').map((b) => {
           const isSelected = selectedId === b.id;
           const isHovered = hoveredId === b.id;
           return (
@@ -832,35 +832,49 @@ export default function SchoolMapApp() {
             type="button"
             onClick={() => handleSelectBuilding(null)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
-            title={`กำลังหันหน้าไปทิศ${compassInfo.labelTh} (${compassInfo.deg}°) · ด้านหน้าประตูวิทยาลัยคือทิศใต้ (S) · คลิกเพื่อกลับมุมมองทิศเหนือ`}
+            title={`มุมมองหันหน้าไปทิศ${compassInfo.labelTh} (${compassInfo.deg}°) · เข็มสีแดง (น.) ชี้ทิศเหนือจริง (-10° จากแกนแผนผังวิทยาลัย) · คลิกเพื่อกลับภาพรวม`}
           >
             <svg
-              viewBox="0 0 24 24"
-              className="w-4 h-4 shrink-0"
+              viewBox="0 0 28 28"
+              className="w-5 h-5 shrink-0"
               aria-hidden="true"
             >
               <circle
-                cx="12"
-                cy="12"
-                r="10"
+                cx="14"
+                cy="14"
+                r="12"
                 fill="none"
                 stroke="currentColor"
-                strokeOpacity="0.25"
-                strokeWidth="1.5"
+                strokeOpacity="0.22"
+                strokeWidth="1.2"
               />
+              <line x1="14" y1="1.8" x2="14" y2="3.8" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+              <line x1="14" y1="24.2" x2="14" y2="26.2" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+              <line x1="1.8" y1="14" x2="3.8" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+              <line x1="24.2" y1="14" x2="26.2" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
               <g
                 style={{
                   transform: `rotate(${-headingDeg}deg)`,
-                  transformOrigin: '12px 12px',
+                  transformOrigin: '14px 14px',
                 }}
               >
-                <polygon points="12,3 14.8,12 9.2,12" fill="#ef4444" />
+                <text
+                  x="14"
+                  y="6.1"
+                  textAnchor="middle"
+                  fontSize="5.6"
+                  fontWeight="800"
+                  fill="#dc2626"
+                >
+                  น.
+                </text>
+                <polygon points="14,7.2 17,14 11,14" fill="#ef4444" />
                 <polygon
-                  points="12,21 14.8,12 9.2,12"
+                  points="14,22.8 17,14 11,14"
                   fill="currentColor"
-                  fillOpacity="0.35"
+                  fillOpacity="0.3"
                 />
-                <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+                <circle cx="14" cy="14" r="1.4" fill="currentColor" />
               </g>
             </svg>
             <span className="font-display font-bold text-blue-500">{compassInfo.abbr}</span>

@@ -254,22 +254,90 @@ export function buildAllCampusBuildings(
       ridge.position.y = h + roofH;
       group.add(ridge);
 
-      // Special extras per building from Image 1
+      // Special extras per building
       if (b.id === 'C') {
-        // 4 small blue-roofed booths along the south edge of C
-        for (let i = 0; i < 4; i++) {
-          const bx = -7.5 + i * 5;
-          const booth = new THREE.Group();
-          booth.position.set(bx, 0, d / 2 + 3.2);
-          const base = new THREE.Mesh(track(new THREE.BoxGeometry(3.2, 2.0, 2.6)), wallMat);
-          base.position.y = 1.0;
-          base.castShadow = true;
-          const cap = new THREE.Mesh(track(createHipRoofGeometry(3.2, 1.4, 2.6, 0.4)), roofMat);
-          cap.position.y = 2.0;
-          cap.castShadow = true;
-          booth.add(base, cap);
-          group.add(booth);
-        }
+        // 2 Modern-style seating pavilions (ศาลานั่งเล่นสไตล์โมเดิร์น) along south side of C
+        const woodSeatMat = track(
+          new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.58, metalness: 0.04 }),
+        );
+        const modernRoofMat = track(
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.45 }),
+        );
+        const concreteDeckMat = track(
+          new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.82, metalness: 0.04 }),
+        );
+
+        [-5.6, 5.6].forEach((bx) => {
+          const pavilion = new THREE.Group();
+          pavilion.position.set(bx, 0, d / 2 + 2.5);
+
+          // Modern terrazzo deck base
+          const deck = new THREE.Mesh(
+            track(new THREE.BoxGeometry(4.8, 0.22, 2.8)),
+            concreteDeckMat,
+          );
+          deck.position.y = 0.11;
+          deck.receiveShadow = true;
+          deck.castShadow = true;
+
+          // 4 slender dark-steel corner pillars
+          const postGeo = track(new THREE.BoxGeometry(0.16, 2.55, 0.16));
+          for (const px of [-2.05, 2.05]) {
+            for (const pz of [-1.05, 1.05]) {
+              const post = new THREE.Mesh(postGeo, darkMetalMat);
+              post.position.set(px, 0.22 + 1.275, pz);
+              post.castShadow = true;
+              pavilion.add(post);
+            }
+          }
+
+          // Sleek cantilevered flat modern roof + warm timber soffit
+          const roofSlab = new THREE.Mesh(
+            track(new THREE.BoxGeometry(5.3, 0.22, 3.3)),
+            modernRoofMat,
+          );
+          roofSlab.position.y = 2.86;
+          roofSlab.castShadow = true;
+
+          const woodSoffit = new THREE.Mesh(
+            track(new THREE.BoxGeometry(4.7, 0.08, 2.7)),
+            woodSeatMat,
+          );
+          woodSoffit.position.y = 2.72;
+
+          // Recessed warm linear ceiling light for night ambiance
+          const ceilingStrip = new THREE.Mesh(
+            track(new THREE.BoxGeometry(2.8, 0.05, 0.22)),
+            mainWindowMat,
+          );
+          ceilingStrip.position.y = 2.67;
+
+          // Modern wooden benches & central table
+          const benchN = new THREE.Mesh(
+            track(new THREE.BoxGeometry(3.4, 0.12, 0.56)),
+            woodSeatMat,
+          );
+          benchN.position.set(0, 0.64, -0.78);
+          benchN.castShadow = true;
+          const benchS = benchN.clone();
+          benchS.position.z = 0.78;
+
+          const tableTop = new THREE.Mesh(
+            track(new THREE.BoxGeometry(2.1, 0.09, 0.72)),
+            woodSeatMat,
+          );
+          tableTop.position.set(0, 0.92, 0);
+          tableTop.castShadow = true;
+
+          const tableLeg = new THREE.Mesh(
+            track(new THREE.BoxGeometry(1.5, 0.68, 0.12)),
+            darkMetalMat,
+          );
+          tableLeg.position.set(0, 0.56, 0);
+
+          pavilion.add(deck, roofSlab, woodSoffit, ceilingStrip, benchN, benchS, tableTop, tableLeg);
+          group.add(pavilion);
+        });
       }
 
       if (b.id === 'M') {
@@ -364,18 +432,118 @@ export function buildAllCampusBuildings(
         crest.scale.set(1, 1.2, 0.35);
         shellFloor3.add(crest);
 
-        // Maroon hip roof + ridge
-        const roofH = 3.2;
-        const roof = new THREE.Mesh(track(createHipRoofGeometry(wingW, roofH, d, 0.9)), roofMat);
-        roof.position.set(wingX, h, 0);
-        roof.castShadow = true;
-        roof.receiveShadow = true;
-        roofsGroup.add(roof);
+        // Flat Rooftop Deck (ดาดฟ้า ไม่มีหลังคา) over each twin wing
+        const roofDeckSlab = new THREE.Mesh(
+          track(new THREE.BoxGeometry(wingW + 0.5, 0.28, d + 0.5)),
+          wallMat,
+        );
+        roofDeckSlab.position.set(wingX, h + 0.14, 0);
+        roofDeckSlab.castShadow = true;
+        roofDeckSlab.receiveShadow = true;
 
-        const ridgeLen = Math.max(1, wingW - d);
-        const ridge = new THREE.Mesh(track(new THREE.BoxGeometry(ridgeLen, 0.32, 0.45)), plinthMat);
-        ridge.position.set(wingX, h + roofH, 0);
-        roofsGroup.add(ridge);
+        const deckSurfaceMat = track(
+          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85, metalness: 0.05 }),
+        );
+        const deckPad = new THREE.Mesh(
+          track(new THREE.BoxGeometry(wingW - 0.5, 0.06, d - 0.5)),
+          deckSurfaceMat,
+        );
+        deckPad.position.set(wingX, h + 0.31, 0);
+        deckPad.receiveShadow = true;
+
+        // Perimeter parapet walls (front, back, outer side, and inner segments flanking skybridge)
+        const paraH = 0.85;
+        const paraY = h + 0.28 + paraH / 2;
+        const frontPara = new THREE.Mesh(
+          track(new THREE.BoxGeometry(wingW, paraH, 0.28)),
+          wallMat,
+        );
+        frontPara.position.set(wingX, paraY, d / 2 - 0.14);
+        frontPara.castShadow = true;
+
+        const backPara = frontPara.clone();
+        backPara.position.z = -d / 2 + 0.14;
+
+        const outerPara = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.28, paraH, d)),
+          wallMat,
+        );
+        outerPara.position.set(wingX + side * (wingW / 2 - 0.14), paraY, 0);
+        outerPara.castShadow = true;
+
+        const innerFlankLen = (d - bridgeD) / 2;
+        const innerParaF = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.28, paraH, innerFlankLen)),
+          wallMat,
+        );
+        innerParaF.position.set(
+          wingX - side * (wingW / 2 - 0.14),
+          paraY,
+          bridgeD / 2 + innerFlankLen / 2,
+        );
+        const innerParaB = innerParaF.clone();
+        innerParaB.position.z = -(bridgeD / 2 + innerFlankLen / 2);
+
+        // Maroon architectural coping cap along front & outer parapet edges
+        const frontCap = new THREE.Mesh(
+          track(new THREE.BoxGeometry(wingW + 0.16, 0.14, 0.38)),
+          roofMat,
+        );
+        frontCap.position.set(wingX, h + 0.28 + paraH + 0.07, d / 2 - 0.14);
+        const backCap = frontCap.clone();
+        backCap.position.z = -d / 2 + 0.14;
+        const outerCap = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.38, 0.14, d + 0.16)),
+          roofMat,
+        );
+        outerCap.position.set(wingX + side * (wingW / 2 - 0.14), h + 0.28 + paraH + 0.07, 0);
+
+        // Rooftop stair bulkhead & service units
+        const bulkhead = new THREE.Mesh(
+          track(new THREE.BoxGeometry(2.6, 1.55, 2.5)),
+          wallMat,
+        );
+        bulkhead.position.set(wingX, h + 0.34 + 0.775, -2.0);
+        bulkhead.castShadow = true;
+        const bulkheadCap = new THREE.Mesh(
+          track(new THREE.BoxGeometry(2.9, 0.16, 2.8)),
+          roofMat,
+        );
+        bulkheadCap.position.set(wingX, h + 0.34 + 1.63, -2.0);
+
+        const unitBox = new THREE.Mesh(
+          track(new THREE.BoxGeometry(1.5, 0.9, 1.2)),
+          darkMetalMat,
+        );
+        unitBox.position.set(wingX + side * 3.4, h + 0.34 + 0.45, -2.2);
+        unitBox.castShadow = true;
+
+        const tankMat = track(
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.78 }),
+        );
+        const waterTank = new THREE.Mesh(
+          track(new THREE.CylinderGeometry(0.48, 0.48, 1.3, 12)),
+          tankMat,
+        );
+        waterTank.position.set(wingX + side * 4.9, h + 0.34 + 0.65, -2.2);
+        waterTank.castShadow = true;
+
+        roofsGroup.add(
+          roofDeckSlab,
+          deckPad,
+          frontPara,
+          backPara,
+          outerPara,
+          innerParaF,
+          innerParaB,
+          frontCap,
+          backCap,
+          outerCap,
+          bulkhead,
+          bulkheadCap,
+          unitBox,
+          waterTank,
+        );
       });
 
       // 3-story Connecting Walkway Bridge between the twin buildings
@@ -413,14 +581,46 @@ export function buildAllCampusBuildings(
         floorShells[f].add(bSeg, bWin);
       });
 
-      // Connecting maroon roof over the bridge
-      const bridgeRoof = new THREE.Mesh(
-        track(createHipRoofGeometry(bridgeW + 0.2, 2.0, bridgeD, 0.45)),
+      // Flat connecting rooftop deck bridge (ทางเชื่อมดาดฟ้า) between twin wings
+      const bridgeDeckSlab = new THREE.Mesh(
+        track(new THREE.BoxGeometry(bridgeGap - 0.5, 0.28, bridgeD + 0.4)),
+        wallMat,
+      );
+      bridgeDeckSlab.position.y = h + 0.14;
+      bridgeDeckSlab.castShadow = true;
+      bridgeDeckSlab.receiveShadow = true;
+
+      const bridgeDeckSurface = new THREE.Mesh(
+        track(new THREE.BoxGeometry(bridgeGap + 0.5, 0.06, bridgeD - 0.5)),
+        track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85, metalness: 0.05 })),
+      );
+      bridgeDeckSurface.position.y = h + 0.31;
+      bridgeDeckSurface.receiveShadow = true;
+
+      const bridgeParaF = new THREE.Mesh(
+        track(new THREE.BoxGeometry(bridgeGap, 0.85, 0.28)),
+        wallMat,
+      );
+      bridgeParaF.position.set(0, h + 0.28 + 0.425, bridgeD / 2 - 0.14);
+      const bridgeParaB = bridgeParaF.clone();
+      bridgeParaB.position.z = -bridgeD / 2 + 0.14;
+
+      const bridgeCapF = new THREE.Mesh(
+        track(new THREE.BoxGeometry(bridgeGap, 0.14, 0.38)),
         roofMat,
       );
-      bridgeRoof.position.y = h;
-      bridgeRoof.castShadow = true;
-      roofsGroup.add(bridgeRoof);
+      bridgeCapF.position.set(0, h + 0.28 + 0.85 + 0.07, bridgeD / 2 - 0.14);
+      const bridgeCapB = bridgeCapF.clone();
+      bridgeCapB.position.z = -bridgeD / 2 + 0.14;
+
+      roofsGroup.add(
+        bridgeDeckSlab,
+        bridgeDeckSurface,
+        bridgeParaF,
+        bridgeParaB,
+        bridgeCapF,
+        bridgeCapB,
+      );
 
       // --- Cutaway Interior Builder for Floors 1, 2, 3 ---
       const floorTileMat = track(
@@ -931,6 +1131,113 @@ export function buildAllCampusBuildings(
         trim.position.y = h + 3.8;
 
         group.add(plinth, body, roof1, roof2, trim);
+
+        // Landscaped garden area on the North (-Z) side of SUPPLY:
+        // When standing at Dome O (+X) and facing SUPPLY (-X), the building sits on the LEFT (+Z) and the garden sits on the RIGHT (-Z)
+        if (b.id === 'SUPPLY') {
+          const gardenGroup = new THREE.Group();
+          gardenGroup.position.set(0, 0, -11.5); // World center [-14.5, 0, -34.0]
+
+          const lawnMat = track(
+            new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9 }),
+          );
+          const curbMat = track(
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 }),
+          );
+          const pathStoneMat = track(
+            new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 }),
+          );
+          const bushMat = track(
+            new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.82, flatShading: true }),
+          );
+          const flowerMat = track(
+            new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.7, flatShading: true }),
+          );
+          const benchWoodMat = track(
+            new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 }),
+          );
+          const treeTrunkMat = track(
+            new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9, flatShading: true }),
+          );
+
+          const gardenW = 10.6;
+          const gardenD = 11.4;
+          const border = new THREE.Mesh(
+            track(new THREE.BoxGeometry(gardenW + 0.5, 0.14, gardenD + 0.5)),
+            curbMat,
+          );
+          border.position.y = 0.07;
+          border.receiveShadow = true;
+
+          const lawn = new THREE.Mesh(
+            track(new THREE.BoxGeometry(gardenW, 0.18, gardenD)),
+            lawnMat,
+          );
+          lawn.position.y = 0.09;
+          lawn.receiveShadow = true;
+          gardenGroup.add(border, lawn);
+
+          // Curved sandstone stepping-stone footpath across the garden
+          const stoneGeo = track(new THREE.CylinderGeometry(0.62, 0.65, 0.08, 8));
+          for (let s = 0; s < 6; s++) {
+            const sx = -4.0 + s * 1.6;
+            const sz = Math.sin(s * 0.85) * 1.1;
+            const st = new THREE.Mesh(stoneGeo, pathStoneMat);
+            st.position.set(sx, 0.19, sz);
+            st.receiveShadow = true;
+            gardenGroup.add(st);
+          }
+
+          // Garden wooden bench
+          const gBench = new THREE.Mesh(
+            track(new THREE.BoxGeometry(2.3, 0.45, 0.75)),
+            benchWoodMat,
+          );
+          gBench.position.set(0.4, 0.38, -2.5);
+          gBench.castShadow = true;
+          gardenGroup.add(gBench);
+
+          // Ornamental bushes & flowers well outside building walls
+          const bushGeo = track(new THREE.DodecahedronGeometry(0.65, 0));
+          const flowerGeo = track(new THREE.DodecahedronGeometry(0.28, 0));
+          const shrubSpots: Array<[number, number, boolean]> = [
+            [-3.8, -3.8, true],
+            [-3.5, 3.6, false],
+            [3.6, -3.5, true],
+            [3.4, 3.4, true],
+            [-0.4, 4.1, false],
+          ];
+          shrubSpots.forEach(([sx, sz, hasFlower]) => {
+            const bush = new THREE.Mesh(bushGeo, bushMat);
+            bush.position.set(sx, 0.52, sz);
+            bush.scale.set(1.1, 0.78, 1.1);
+            bush.castShadow = true;
+            gardenGroup.add(bush);
+            if (hasFlower) {
+              const fl = new THREE.Mesh(flowerGeo, flowerMat);
+              fl.position.set(sx + 0.15, 0.92, sz - 0.1);
+              gardenGroup.add(fl);
+            }
+          });
+
+          // Two ornamental garden shade trees on the garden lawn (clear of building)
+          const gTrunkGeo = track(new THREE.CylinderGeometry(0.22, 0.34, 1.9, 6));
+          const gCrownGeo = track(new THREE.DodecahedronGeometry(1.55, 0));
+          [
+            [-2.8, -2.8],
+            [2.6, 2.2],
+          ].forEach(([tx, tz]) => {
+            const tr = new THREE.Mesh(gTrunkGeo, treeTrunkMat);
+            tr.position.set(tx, 1.05, tz);
+            tr.castShadow = true;
+            const cr = new THREE.Mesh(gCrownGeo, bushMat);
+            cr.position.set(tx, 3.1, tz);
+            cr.castShadow = true;
+            gardenGroup.add(tr, cr);
+          });
+
+          group.add(gardenGroup);
+        }
       }
     } else if (b.style === 'dome') {
       // O: โดม อเนกประสงค์ — Metal-sheet roof with 80% solar panels, open on all 4 sides, open activity plaza inside
@@ -1141,46 +1448,6 @@ export function buildAllCampusBuildings(
       });
 
       group.add(pad, courts);
-    } else if (b.style === 'parking') {
-      // P: Tan paved parking lot with carport canopies + parked colorful low-poly cars
-      const lot = new THREE.Mesh(
-        track(new THREE.BoxGeometry(w, 0.18, d)),
-        track(new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.9 })),
-      );
-      lot.position.y = 0.09;
-      lot.receiveShadow = true;
-      group.add(lot);
-
-      // 3 Covered carport canopies
-      [-20, 0, 20].forEach((cz) => {
-        const canopy = new THREE.Mesh(
-          track(new THREE.BoxGeometry(6.5, 0.25, 14)),
-          track(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5 })),
-        );
-        canopy.position.set(-1.2, 3.0, cz);
-        canopy.castShadow = true;
-        const p1 = new THREE.Mesh(track(new THREE.CylinderGeometry(0.15, 0.15, 3, 6)), darkMetalMat);
-        p1.position.set(-1.2, 1.5, cz - 5.5);
-        const p2 = p1.clone();
-        p2.position.z = cz + 5.5;
-        group.add(canopy, p1, p2);
-      });
-
-      // Cute parked cars
-      const carColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf8fafc, 0xf59e0b];
-      for (let i = 0; i < 6; i++) {
-        const car = new THREE.Group();
-        const cMat = track(
-          new THREE.MeshStandardMaterial({ color: carColors[i % carColors.length], roughness: 0.35 }),
-        );
-        const cBody = new THREE.Mesh(track(new THREE.BoxGeometry(2.2, 0.7, 1.2)), cMat);
-        cBody.position.y = 0.45;
-        const cCabin = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 0.55, 1.05)), plinthMat);
-        cCabin.position.set(-0.1, 1.0, 0);
-        car.add(cBody, cCabin);
-        car.position.set(1.5, 0.18, -26 + i * 10);
-        group.add(car);
-      }
     } else if (b.style === 'plaza-q') {
       // Q: ลานพระวิษณุ — Open green lawn & paved plaza with open-air standing Phra Witsanukam statue (no tents, no roof)
       const lawn = new THREE.Mesh(
@@ -1523,12 +1790,36 @@ export function buildAllCampusBuildings(
 
       group.add(base, pole, finial, flagMesh);
     } else if (b.style === 'pond') {
-      // Central Lagoon + stone border + yellow pier/pavilion at South edge
+      // Central Lagoon + walkable 2.2m perimeter footpath on all 4 sides + stone bank curb
+      const sidewalkMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.84, metalness: 0.02 }),
+      );
+      const sidewalkCurbMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85, metalness: 0.05 }),
+      );
+
+      // Outer footpath platform (walkable 360 deg around the lagoon)
+      const footpath = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 5.8, 0.22, d + 5.8)),
+        sidewalkMat,
+      );
+      footpath.position.y = 0.11;
+      footpath.receiveShadow = true;
+
+      // Subtle outer curb edge framing the footpath
+      const outerRim = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 6.1, 0.16, d + 6.1)),
+        sidewalkCurbMat,
+      );
+      outerRim.position.y = 0.08;
+      outerRim.receiveShadow = true;
+
+      // Inner stone pond bank curb
       const bank = new THREE.Mesh(
-        track(new THREE.BoxGeometry(w + 2.2, 0.35, d + 2.2)),
+        track(new THREE.BoxGeometry(w + 1.4, 0.34, d + 1.4)),
         plinthMat,
       );
-      bank.position.y = 0.16;
+      bank.position.y = 0.17;
       bank.receiveShadow = true;
 
       const waterGeo = track(new THREE.PlaneGeometry(w, d, 12, 16));
@@ -1546,15 +1837,858 @@ export function buildAllCampusBuildings(
       water.receiveShadow = true;
       waterMeshes.push(water);
 
-      // Cute yellow pavilion/pier at south edge matching Image 1
-      const pier = new THREE.Mesh(
-        track(new THREE.BoxGeometry(5.5, 0.55, 3.6)),
-        yellowTentMat,
-      );
-      pier.position.set(0, 0.5, d / 2 + 1.2);
-      pier.castShadow = true;
+      // Decorative footpath corner bollards (warm glow at night)
+      const bollardPostGeo = track(new THREE.CylinderGeometry(0.14, 0.16, 0.85, 8));
+      const bollardCapGeo = track(new THREE.CylinderGeometry(0.15, 0.15, 0.16, 8));
+      for (const bx of [-w / 2 - 2.3, w / 2 + 2.3]) {
+        for (const bz of [-d / 2 - 2.3, d / 2 + 2.3]) {
+          const post = new THREE.Mesh(bollardPostGeo, darkMetalMat);
+          post.position.set(bx, 0.64, bz);
+          post.castShadow = true;
+          const cap = new THREE.Mesh(bollardCapGeo, mainWindowMat);
+          cap.position.set(bx, 1.12, bz);
+          group.add(post, cap);
+        }
+      }
 
-      group.add(bank, water, pier);
+      group.add(outerRim, footpath, bank, water);
+    } else if (b.style === 'shrine-pavilion') {
+      // ศาลพระแบบห้องกระจกมีหลังคา บนแท่นสีเหลืองทองสุดทางสามแยก ติดสระน้ำใหญ่
+      const yellowBaseMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5, metalness: 0.08 }),
+      );
+      const creamStepMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 }),
+      );
+      const glassMat = track(
+        new THREE.MeshStandardMaterial({
+          color: 0xdbeafe,
+          transparent: true,
+          opacity: 0.36,
+          roughness: 0.08,
+          metalness: 0.2,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+
+      // Stepped yellow platform base + front approach stairs (+Z)
+      const baseTier1 = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.6, 0.34, d + 0.6)),
+        yellowBaseMat,
+      );
+      baseTier1.position.y = 0.17;
+      baseTier1.receiveShadow = true;
+      baseTier1.castShadow = true;
+
+      const baseTier2 = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w - 0.1, 0.28, d - 0.1)),
+        creamStepMat,
+      );
+      baseTier2.position.y = 0.48;
+      baseTier2.receiveShadow = true;
+
+      const step1 = new THREE.Mesh(
+        track(new THREE.BoxGeometry(2.4, 0.22, 0.6)),
+        yellowBaseMat,
+      );
+      step1.position.set(0, 0.11, d / 2 + 0.55);
+
+      // Glass-room structural frame posts + horizontal frame mullions
+      const roomW = w - 0.9;
+      const roomD = d - 0.9;
+      const wallH = 2.65;
+      const floorY = 0.62;
+
+      const framePostGeo = track(new THREE.BoxGeometry(0.16, wallH, 0.16));
+      for (const fx of [-roomW / 2, roomW / 2]) {
+        for (const fz of [-roomD / 2, roomD / 2]) {
+          const post = new THREE.Mesh(framePostGeo, goldMat);
+          post.position.set(fx, floorY + wallH / 2, fz);
+          post.castShadow = true;
+          group.add(post);
+        }
+      }
+
+      // Top & bottom perimeter frame rails
+      const railNS = new THREE.BoxGeometry(roomW, 0.14, 0.14);
+      track(railNS);
+      const railEW = new THREE.BoxGeometry(0.14, 0.14, roomD);
+      track(railEW);
+      [floorY + 0.08, floorY + wallH - 0.06].forEach((ry) => {
+        const rN = new THREE.Mesh(railNS, goldMat);
+        rN.position.set(0, ry, -roomD / 2);
+        const rS = new THREE.Mesh(railNS, goldMat);
+        rS.position.set(0, ry, roomD / 2);
+        const rW = new THREE.Mesh(railEW, goldMat);
+        rW.position.set(-roomW / 2, ry, 0);
+        const rE = new THREE.Mesh(railEW, goldMat);
+        rE.position.set(roomW / 2, ry, 0);
+        group.add(rN, rS, rW, rE);
+      });
+
+      // Clear glass enclosure panels on all 4 sides
+      const glassFrontBackGeo = track(new THREE.PlaneGeometry(roomW - 0.18, wallH - 0.24));
+      const glassSideGeo = track(new THREE.PlaneGeometry(roomD - 0.18, wallH - 0.24));
+
+      const gFront = new THREE.Mesh(glassFrontBackGeo, glassMat);
+      gFront.position.set(0, floorY + wallH / 2, roomD / 2);
+      gFront.renderOrder = 2;
+      const gBack = gFront.clone();
+      gBack.position.z = -roomD / 2;
+
+      const gLeft = new THREE.Mesh(glassSideGeo, glassMat);
+      gLeft.rotation.y = Math.PI / 2;
+      gLeft.position.set(-roomW / 2, floorY + wallH / 2, 0);
+      gLeft.renderOrder = 2;
+      const gRight = gLeft.clone();
+      gRight.position.x = roomW / 2;
+
+      // Front glass double-door center mullion
+      const doorMullion = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.08, wallH - 0.2, 0.12)),
+        goldMat,
+      );
+      doorMullion.position.set(0, floorY + wallH / 2, roomD / 2);
+
+      // Visible Golden Altar & Sacred Statue inside the glass room
+      const altar = new THREE.Mesh(
+        track(new THREE.BoxGeometry(1.5, 0.72, 1.0)),
+        goldMat,
+      );
+      altar.position.set(0, floorY + 0.36, -0.3);
+      const buddhaBody = new THREE.Mesh(
+        track(new THREE.ConeGeometry(0.42, 0.95, 8)),
+        goldMat,
+      );
+      buddhaBody.position.set(0, floorY + 1.18, -0.3);
+      const buddhaHead = new THREE.Mesh(
+        track(new THREE.SphereGeometry(0.2, 10, 10)),
+        goldMat,
+      );
+      buddhaHead.position.set(0, floorY + 1.72, -0.3);
+      const innerLightStrip = new THREE.Mesh(
+        track(new THREE.BoxGeometry(1.8, 0.1, 0.18)),
+        mainWindowMat,
+      );
+      innerLightStrip.position.set(0, floorY + wallH - 0.18, 0);
+
+      // Tiered Thai Maroon & Gold Roof
+      const roofBaseY = floorY + wallH;
+      const roofTier1 = new THREE.Mesh(
+        track(createHipRoofGeometry(roomW + 0.4, 1.15, roomD + 0.4, 0.65)),
+        roofMat,
+      );
+      roofTier1.position.y = roofBaseY;
+      roofTier1.castShadow = true;
+
+      const roofTier2 = new THREE.Mesh(
+        track(createHipRoofGeometry(roomW * 0.65, 1.05, roomD * 0.65, 0.4)),
+        roofMat,
+      );
+      roofTier2.position.y = roofBaseY + 0.8;
+      roofTier2.castShadow = true;
+
+      const spire = new THREE.Mesh(
+        track(new THREE.ConeGeometry(0.18, 0.85, 8)),
+        goldMat,
+      );
+      spire.position.y = roofBaseY + 2.22;
+
+      group.add(
+        baseTier1,
+        baseTier2,
+        step1,
+        gFront,
+        gBack,
+        gLeft,
+        gRight,
+        doorMullion,
+        altar,
+        buddhaBody,
+        buddhaHead,
+        innerLightStrip,
+        roofTier1,
+        roofTier2,
+        spire,
+      );
+    } else if (b.style === 'warehouse') {
+      // โกดังห้องงานอาคารสถานที่ (facing +X East toward the road behind Phra Witsanukam)
+      const plinthH = 0.45;
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 1.2, plinthH, d + 1.2)),
+        plinthMat,
+      );
+      plinth.position.y = plinthH / 2;
+      plinth.receiveShadow = true;
+      plinth.castShadow = true;
+
+      const bodyH = h - plinthH;
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(w, bodyH, d)), wallMat);
+      body.position.y = plinthH + bodyH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+
+      // Steel corrugated warehouse roof
+      const wareRoofMat = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x475569,
+          roughness: 0.42,
+          metalness: 0.48,
+        }),
+      );
+      const roof = new THREE.Mesh(
+        track(createHipRoofGeometry(w, 2.2, d, 0.85)),
+        wareRoofMat,
+      );
+      roof.position.y = h;
+      roof.castShadow = true;
+
+      // 2 Rolling Steel Shutter Doors on the East (+X) facade
+      const shutterMat = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x94a3b8,
+          roughness: 0.45,
+          metalness: 0.55,
+        }),
+      );
+      const doorGeo = track(new THREE.BoxGeometry(0.2, 3.2, 4.2));
+      [-3.8, 1.4].forEach((dz) => {
+        const door = new THREE.Mesh(doorGeo, shutterMat);
+        door.position.set(w / 2 + 0.08, plinthH + 1.6, dz);
+        const safetyHeader = new THREE.Mesh(
+          track(new THREE.BoxGeometry(0.24, 0.35, 4.4)),
+          goldMat,
+        );
+        safetyHeader.position.set(w / 2 + 0.1, plinthH + 3.35, dz);
+        group.add(door, safetyHeader);
+      });
+
+      // Office room window & side entry at south end of East (+X) facade
+      const officeWin = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.22, 1.4, 2.6)),
+        mainWindowMat,
+      );
+      officeWin.position.set(w / 2 + 0.08, plinthH + 2.3, 5.8);
+
+      // Exterior maintenance storage awning/canopy over loading bay
+      const canopy = new THREE.Mesh(
+        track(new THREE.BoxGeometry(1.8, 0.16, d * 0.86)),
+        darkMetalMat,
+      );
+      canopy.position.set(w / 2 + 0.9, plinthH + 3.65, 0);
+      canopy.castShadow = true;
+
+      group.add(plinth, body, roof, officeWin, canopy);
+    } else if (b.style === 'rover-den') {
+      // ห้อง Rover Den (คูหาลูกเสือวิสามัญ) facing +X East toward the road behind Phra Witsanukam
+      const plinthH = 0.5;
+      const scoutGreenMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65, metalness: 0.05 }),
+      );
+      const timberMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 }),
+      );
+
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 1.4, plinthH, d + 1.4)),
+        plinthMat,
+      );
+      plinth.position.y = plinthH / 2;
+      plinth.receiveShadow = true;
+      plinth.castShadow = true;
+
+      const bodyH = h - plinthH;
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(w, bodyH, d)), wallMat);
+      body.position.y = plinthH + bodyH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+
+      // Scout-green lower wainscot band around building
+      const wainscot = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.12, 1.15, d + 0.12)),
+        scoutGreenMat,
+      );
+      wainscot.position.y = plinthH + 0.58;
+
+      // Windows on East (+X) and West (-X) faces
+      const winBand = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.16, 1.35, d * 0.68)),
+        mainWindowMat,
+      );
+      winBand.position.y = plinthH + 2.35;
+
+      // Front East (+X) veranda porch + timber posts + maroon hip roof
+      const porchRoof = new THREE.Mesh(
+        track(new THREE.BoxGeometry(2.2, 0.25, 6.2)),
+        roofMat,
+      );
+      porchRoof.position.set(w / 2 + 1.0, plinthH + 2.95, 0);
+      porchRoof.castShadow = true;
+
+      const porchPostGeo = track(new THREE.CylinderGeometry(0.14, 0.16, 2.95, 8));
+      [-2.4, 2.4].forEach((pz) => {
+        const post = new THREE.Mesh(porchPostGeo, timberMat);
+        post.position.set(w / 2 + 1.8, plinthH + 1.48, pz);
+        post.castShadow = true;
+        group.add(post);
+      });
+
+      // Thai Scout / Rover Den nameplate above porch
+      const denSignTex = track(
+        createInteriorRoomSignTexture('Rover Den · คูหาลูกเสือวิสามัญ', false, maxAnisotropy),
+      );
+      const denSign = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(4.2, 1.25)),
+        track(new THREE.MeshBasicMaterial({ map: denSignTex, side: THREE.DoubleSide })),
+      );
+      denSign.rotation.y = Math.PI / 2;
+      denSign.position.set(w / 2 + 2.15, plinthH + 3.25, 0);
+
+      // Golden scout emblem finial on main maroon roof
+      const roofH = 2.6;
+      const roof = new THREE.Mesh(track(createHipRoofGeometry(w, roofH, d, 0.9)), roofMat);
+      roof.position.y = h;
+      roof.castShadow = true;
+
+      const emblem = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.65, 0)), goldMat);
+      emblem.position.set(w / 2 + 0.25, h - 0.5, 0);
+      emblem.scale.set(0.35, 1.2, 1.0);
+
+      group.add(plinth, body, wainscot, winBand, porchRoof, denSign, roof, emblem);
+    } else if (b.style === 'teacher-house') {
+      // บ้านพักครู (West houses 1-5 face +X road; East houses 15-25 face -X road)
+      const faceDir = b.position[0] < 0 ? 1 : -1;
+      const plinthH = 0.45;
+      const houseRoofMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.65, metalness: 0.05 }),
+      );
+      const trimBrownMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 }),
+      );
+
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.9, plinthH, d + 0.9)),
+        plinthMat,
+      );
+      plinth.position.y = plinthH / 2;
+      plinth.receiveShadow = true;
+      plinth.castShadow = true;
+
+      const bodyH = h - plinthH;
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(w, bodyH, d)), wallMat);
+      body.position.y = plinthH + bodyH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+
+      // Windows on road-facing and side elevations
+      const winSide = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.16, 1.15, d * 0.62)),
+        mainWindowMat,
+      );
+      winSide.position.y = plinthH + 1.85;
+
+      const winEnd = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w * 0.55, 1.15, d + 0.16)),
+        mainWindowMat,
+      );
+      winEnd.position.y = plinthH + 1.85;
+
+      // Front road-facing porch overhang + door
+      const door = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.16, 2.0, 1.15)),
+        trimBrownMat,
+      );
+      door.position.set(faceDir * (w / 2 + 0.04), plinthH + 1.0, 0);
+
+      const porch = new THREE.Mesh(
+        track(new THREE.BoxGeometry(1.1, 0.18, Math.min(3.8, d * 0.45))),
+        houseRoofMat,
+      );
+      porch.position.set(faceDir * (w / 2 + 0.5), plinthH + 2.35, 0);
+      porch.castShadow = true;
+
+      const roofH = 1.9;
+      const roof = new THREE.Mesh(track(createHipRoofGeometry(w, roofH, d, 0.75)), houseRoofMat);
+      roof.position.y = h;
+      roof.castShadow = true;
+
+      // Distinctive L-wing projection for House 3 matching the site plan
+      if (b.id === 'HOUSE_3') {
+        const wing = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, bodyH * 0.9, 4.2)), wallMat);
+        wing.position.set(faceDir * (w / 2 + 0.7), plinthH + bodyH * 0.45, -d * 0.18);
+        wing.castShadow = true;
+        const wingRoof = new THREE.Mesh(
+          track(createHipRoofGeometry(1.8, 1.1, 4.4, 0.4)),
+          houseRoofMat,
+        );
+        wingRoof.position.set(faceDir * (w / 2 + 0.7), plinthH + bodyH * 0.9, -d * 0.18);
+        group.add(wing, wingRoof);
+      }
+
+      group.add(plinth, body, winSide, winEnd, door, porch, roof);
+    } else if (b.style === 'restroom') {
+      // ห้องน้ำหญิง (6) & ห้องน้ำชาย (7) facing +X West Road
+      const plinthH = 0.4;
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.8, plinthH, d + 0.8)),
+        plinthMat,
+      );
+      plinth.position.y = plinthH / 2;
+      plinth.receiveShadow = true;
+
+      const bodyH = h - plinthH;
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(w, bodyH, d)), wallMat);
+      body.position.y = plinthH + bodyH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+
+      // Colorful gender accent stripe & upper louver light strip
+      const stripe = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.14, 0.48, d + 0.14)),
+        roofMat,
+      );
+      stripe.position.y = plinthH + 1.15;
+
+      const ventStrip = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.14, 0.55, d * 0.78)),
+        mainWindowMat,
+      );
+      ventStrip.position.y = h - 0.55;
+
+      const roof = new THREE.Mesh(track(createHipRoofGeometry(w, 1.5, d, 0.7)), roofMat);
+      roof.position.y = h;
+      roof.castShadow = true;
+
+      const signTex = track(
+        createInteriorRoomSignTexture(
+          b.id === 'TOILET_F' ? 'ห้องน้ำหญิง' : 'ห้องน้ำชาย',
+          false,
+          maxAnisotropy,
+        ),
+      );
+      const signBoard = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(3.2, 0.95)),
+        track(new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })),
+      );
+      signBoard.rotation.y = Math.PI / 2;
+      signBoard.position.set(w / 2 + 0.25, plinthH + 2.35, 0);
+
+      group.add(plinth, body, stripe, ventStrip, roof, signBoard);
+    } else if (b.style === 'carport') {
+      // 9: โรงจอดรถยนต์ (Covered steel-post carport along West Road)
+      const pad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w, 0.22, d)),
+        plinthMat,
+      );
+      pad.position.y = 0.11;
+      pad.receiveShadow = true;
+
+      const roofMatSteel = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x334155,
+          roughness: 0.45,
+          metalness: 0.5,
+        }),
+      );
+      const roofPlate = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.5, 0.2, d + 0.5)),
+        roofMatSteel,
+      );
+      roofPlate.position.y = 2.95;
+      roofPlate.rotation.z = -0.05;
+      roofPlate.castShadow = true;
+
+      // Support steel columns
+      const postGeo = track(new THREE.CylinderGeometry(0.11, 0.13, 2.8, 6));
+      [-d / 2 + 0.8, 0, d / 2 - 0.8].forEach((pz) => {
+        [-w / 2 + 0.45, w / 2 - 0.45].forEach((px) => {
+          const post = new THREE.Mesh(postGeo, darkMetalMat);
+          post.position.set(px, 1.5, pz);
+          post.castShadow = true;
+          group.add(post);
+        });
+      });
+
+      // 3 Parked low-poly cars inside Garage 9
+      const carColors = [0xf8fafc, 0x3b82f6, 0x64748b];
+      [-4.1, 0, 4.1].forEach((cz, idx) => {
+        const car = new THREE.Group();
+        const cMat = track(
+          new THREE.MeshStandardMaterial({ color: carColors[idx % carColors.length], roughness: 0.35 }),
+        );
+        const cBody = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.72, 1.6)), cMat);
+        cBody.position.y = 0.45;
+        cBody.castShadow = true;
+        const cCabin = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 0.58, 1.38)), plinthMat);
+        cCabin.position.set(-0.2, 1.04, 0);
+        car.position.set(0.1, 0.22, cz);
+        car.add(cBody, cCabin);
+        group.add(car);
+      });
+
+      group.add(pad, roofPlate);
+    } else if (b.style === 'arched-carport') {
+      // หลังคาโรงจอดรถทรงโค้ง สีน้ำเงิน ชิดรั้วด้านหน้าทิศใต้
+      const pad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w, 0.18, d)),
+        plinthMat,
+      );
+      pad.position.y = 0.09;
+      pad.receiveShadow = true;
+
+      const eaveY = 2.72;
+      const archRise = 0.78;
+      const archThick = 0.13;
+      const archSpan = d + 0.36;
+      const halfSpan = archSpan / 2;
+
+      const archShape = new THREE.Shape();
+      archShape.moveTo(-halfSpan, 0);
+      archShape.quadraticCurveTo(0, archRise * 2, halfSpan, 0);
+      archShape.lineTo(halfSpan, -archThick);
+      archShape.quadraticCurveTo(0, archRise * 2 - archThick, -halfSpan, -archThick);
+      archShape.closePath();
+
+      const roofLen = w + 0.4;
+      const archGeo = track(
+        new THREE.ExtrudeGeometry(archShape, {
+          depth: roofLen,
+          steps: 1,
+          bevelEnabled: false,
+          curveSegments: 14,
+        }),
+      );
+      archGeo.rotateY(Math.PI / 2);
+      archGeo.translate(-roofLen / 2, eaveY, 0);
+
+      const blueArchRoofMat = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x1d4ed8,
+          roughness: 0.36,
+          metalness: 0.48,
+        }),
+      );
+      const archRoof = new THREE.Mesh(archGeo, blueArchRoofMat);
+      archRoof.castShadow = true;
+      archRoof.receiveShadow = true;
+
+      // White curved steel truss ribs underneath canopy (InstancedMesh)
+      const ribShape = new THREE.Shape();
+      ribShape.moveTo(-halfSpan + 0.12, -archThick);
+      ribShape.quadraticCurveTo(0, archRise * 2 - archThick, halfSpan - 0.12, -archThick);
+      ribShape.lineTo(halfSpan - 0.12, -archThick - 0.1);
+      ribShape.quadraticCurveTo(0, archRise * 2 - archThick - 0.1, -halfSpan + 0.12, -archThick - 0.1);
+      ribShape.closePath();
+      const ribGeo = track(
+        new THREE.ExtrudeGeometry(ribShape, {
+          depth: 0.11,
+          steps: 1,
+          bevelEnabled: false,
+          curveSegments: 12,
+        }),
+      );
+      ribGeo.rotateY(Math.PI / 2);
+      ribGeo.translate(-0.055, eaveY, 0);
+
+      const bayCount = Math.max(4, Math.round(w / 5.8));
+      const ribCount = bayCount + 1;
+      const steelWhiteMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38, metalness: 0.55 }),
+      );
+      const ribInst = new THREE.InstancedMesh(ribGeo, steelWhiteMat, ribCount);
+      const postGeo = track(new THREE.CylinderGeometry(0.1, 0.12, eaveY - 0.1, 8));
+      postGeo.translate(0, (eaveY - 0.1) / 2, 0);
+      const postInst = new THREE.InstancedMesh(postGeo, steelWhiteMat, ribCount * 2);
+      postInst.castShadow = true;
+
+      const cDummy = new THREE.Object3D();
+      for (let i = 0; i < ribCount; i++) {
+        const px = -w / 2 + 0.45 + (i * (w - 0.9)) / (ribCount - 1);
+        cDummy.position.set(px, 0, 0);
+        cDummy.rotation.set(0, 0, 0);
+        cDummy.scale.set(1, 1, 1);
+        cDummy.updateMatrix();
+        ribInst.setMatrixAt(i, cDummy.matrix);
+
+        cDummy.position.set(px, 0.15, -d / 2 + 0.35);
+        cDummy.updateMatrix();
+        postInst.setMatrixAt(i * 2, cDummy.matrix);
+
+        cDummy.position.set(px, 0.15, d / 2 - 0.3);
+        cDummy.updateMatrix();
+        postInst.setMatrixAt(i * 2 + 1, cDummy.matrix);
+      }
+      ribInst.instanceMatrix.needsUpdate = true;
+      postInst.instanceMatrix.needsUpdate = true;
+      ribInst.computeBoundingSphere();
+      postInst.computeBoundingSphere();
+
+      // Longitudinal purlin beams & under-canopy LED light bar
+      const purlinGeo = track(new THREE.BoxGeometry(w - 0.4, 0.08, 0.08));
+      [-d / 2 + 0.35, d / 2 - 0.3].forEach((pz) => {
+        const purlin = new THREE.Mesh(purlinGeo, steelWhiteMat);
+        purlin.position.set(0, eaveY - 0.14, pz);
+        group.add(purlin);
+      });
+      const ledMat = track(
+        new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: new THREE.Color(0xbae6fd),
+          emissiveIntensity: 0.7,
+          roughness: 0.2,
+        }),
+      );
+      const ledStrip = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w * 0.88, 0.05, 0.12)),
+        ledMat,
+      );
+      ledStrip.position.set(0, eaveY + archRise - 0.24, 0);
+
+      // White stall divider stripes & Instanced parked cars facing -Z aisle
+      const bayWidth = 2.75;
+      const numStalls = Math.max(6, Math.floor((w - 1.2) / bayWidth));
+      const stripeGeo = track(new THREE.BoxGeometry(0.11, 0.025, d * 0.84));
+      const stripeMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 }));
+      const stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, numStalls + 1);
+      for (let i = 0; i <= numStalls; i++) {
+        const sx = -w / 2 + 0.6 + (i * (w - 1.2)) / numStalls;
+        cDummy.position.set(sx, 0.19, 0);
+        cDummy.rotation.set(0, 0, 0);
+        cDummy.scale.set(1, 1, 1);
+        cDummy.updateMatrix();
+        stripeInst.setMatrixAt(i, cDummy.matrix);
+      }
+      stripeInst.instanceMatrix.needsUpdate = true;
+      stripeInst.computeBoundingSphere();
+
+      const carSlots: number[] = [];
+      for (let i = 0; i < numStalls; i++) {
+        if (i % 3 !== 1) carSlots.push(i);
+      }
+      const carBodyGeo = track(new THREE.BoxGeometry(1.68, 0.68, 3.3));
+      const carCabinGeo = track(new THREE.BoxGeometry(1.42, 0.54, 1.7));
+      const carBodyMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.2 }),
+      );
+      const carCabinMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.15 }),
+      );
+      const carBodyInst = new THREE.InstancedMesh(carBodyGeo, carBodyMat, carSlots.length);
+      const carCabinInst = new THREE.InstancedMesh(carCabinGeo, carCabinMat, carSlots.length);
+      carBodyInst.castShadow = true;
+      const carPalette = [
+        new THREE.Color('#f8fafc'),
+        new THREE.Color('#334155'),
+        new THREE.Color('#94a3b8'),
+        new THREE.Color('#1d4ed8'),
+        new THREE.Color('#dc2626'),
+      ];
+      carSlots.forEach((slotIdx, idx) => {
+        const cx = -w / 2 + 0.6 + ((slotIdx + 0.5) * (w - 1.2)) / numStalls;
+        cDummy.position.set(cx, 0.54, 0.05);
+        cDummy.rotation.set(0, 0, 0);
+        cDummy.scale.set(1, 1, 1);
+        cDummy.updateMatrix();
+        carBodyInst.setMatrixAt(idx, cDummy.matrix);
+        carBodyInst.setColorAt(idx, carPalette[(slotIdx + idx) % carPalette.length]);
+
+        cDummy.position.set(cx, 1.12, 0.22);
+        cDummy.updateMatrix();
+        carCabinInst.setMatrixAt(idx, cDummy.matrix);
+      });
+      carBodyInst.instanceMatrix.needsUpdate = true;
+      if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
+      carCabinInst.instanceMatrix.needsUpdate = true;
+      carBodyInst.computeBoundingSphere();
+      carCabinInst.computeBoundingSphere();
+
+      group.add(pad, archRoof, ribInst, postInst, ledStrip, stripeInst, carBodyInst, carCabinInst);
+    } else if (b.style === 'moto-parking') {
+      // โรงจอดรถมอเตอร์ไซค์ (Long East covered motorcycle shed facing -X East Road)
+      const pad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w, 0.2, d)),
+        plinthMat,
+      );
+      pad.position.y = 0.1;
+      pad.receiveShadow = true;
+
+      const shedRoofMat = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x1d4ed8,
+          roughness: 0.42,
+          metalness: 0.45,
+        }),
+      );
+      const roof = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.6, 0.2, d + 0.6)),
+        shedRoofMat,
+      );
+      roof.position.y = 2.85;
+      roof.rotation.z = 0.06;
+      roof.castShadow = true;
+
+      // Steel support columns every ~6.5m
+      const colGeo = track(new THREE.CylinderGeometry(0.11, 0.13, 2.75, 6));
+      for (let pz = -d / 2 + 1.5; pz <= d / 2 - 1.5; pz += 6.5) {
+        [-w / 2 + 0.55, w / 2 - 0.55].forEach((px) => {
+          const col = new THREE.Mesh(colGeo, darkMetalMat);
+          col.position.set(px, 1.45, pz);
+          col.castShadow = true;
+          group.add(col);
+        });
+      }
+
+      // White stall stripe markings & Instanced rows of motorcycles
+      const stripeGeo = track(new THREE.BoxGeometry(w * 0.72, 0.03, 0.12));
+      const stripeMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
+      const numStalls = 20;
+      const stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, numStalls);
+      const bikeGeo = track(new THREE.BoxGeometry(1.55, 0.85, 0.5));
+      const bikeMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, flatShading: true }),
+      );
+      const bikeInst = new THREE.InstancedMesh(bikeGeo, bikeMat, 28);
+      const bikePalette = [
+        new THREE.Color('#0f172a'),
+        new THREE.Color('#dc2626'),
+        new THREE.Color('#2563eb'),
+        new THREE.Color('#f8fafc'),
+        new THREE.Color('#eab308'),
+      ];
+      const mDummy = new THREE.Object3D();
+
+      for (let i = 0; i < numStalls; i++) {
+        const sz = -d / 2 + 2.2 + i * ((d - 4.4) / (numStalls - 1));
+        mDummy.position.set(0, 0.21, sz);
+        mDummy.rotation.set(0, 0, 0);
+        mDummy.scale.set(1, 1, 1);
+        mDummy.updateMatrix();
+        stripeInst.setMatrixAt(i, mDummy.matrix);
+      }
+      stripeInst.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < 28; i++) {
+        const row = i % 2; // two neatly parked rows
+        const idx = Math.floor(i / 2);
+        const bz = -d / 2 + 2.6 + idx * ((d - 5.2) / 13);
+        const bx = row === 0 ? -1.8 : 1.7;
+        mDummy.position.set(bx, 0.62, bz);
+        mDummy.rotation.set(0, (i % 3 - 1) * 0.08, 0);
+        mDummy.scale.set(1, 1, 1);
+        mDummy.updateMatrix();
+        bikeInst.setMatrixAt(i, mDummy.matrix);
+        bikeInst.setColorAt(i, bikePalette[i % bikePalette.length]);
+      }
+      bikeInst.instanceMatrix.needsUpdate = true;
+      if (bikeInst.instanceColor) bikeInst.instanceColor.needsUpdate = true;
+
+      group.add(pad, roof, stripeInst, bikeInst);
+    } else if (b.style === 'car-care') {
+      // FIXit คาร์แคร์ (SE corner beside East Exit, open bay facing -X East Road + front signage)
+      const wetFloorMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.25, metalness: 0.15 }),
+      );
+      const orangeBrandMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.42, metalness: 0.1 }),
+      );
+      const blueBrandMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.42, metalness: 0.1 }),
+      );
+
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.6, 0.28, d + 0.6)),
+        plinthMat,
+      );
+      plinth.position.y = 0.14;
+      plinth.receiveShadow = true;
+
+      // Wet blue wash-bay tile floor
+      const washPad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w - 0.6, 0.06, d - 0.6)),
+        wetFloorMat,
+      );
+      washPad.position.y = 0.3;
+
+      // Back (+X) utility wall & side service office room
+      const backWall = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.45, h - 0.3, d)),
+        wallMat,
+      );
+      backWall.position.set(w / 2 - 0.25, 0.28 + (h - 0.3) / 2, 0);
+      backWall.castShadow = true;
+
+      const officeBox = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w * 0.45, h - 0.4, 3.2)),
+        wallMat,
+      );
+      officeBox.position.set(w * 0.24, 0.28 + (h - 0.4) / 2, -d / 2 + 1.7);
+      officeBox.castShadow = true;
+
+      // Front (-X) open bay steel columns + bright orange-blue FIXit fascia beam
+      const postGeo = track(new THREE.BoxGeometry(0.28, h - 0.5, 0.28));
+      [-d / 2 + 0.35, 0.4, d / 2 - 0.35].forEach((pz) => {
+        const col = new THREE.Mesh(postGeo, orangeBrandMat);
+        col.position.set(-w / 2 + 0.25, 0.28 + (h - 0.5) / 2, pz);
+        col.castShadow = true;
+        group.add(col);
+      });
+
+      // Roof deck & brand fascia
+      const roofDeck = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.8, 0.55, d + 0.8)),
+        blueBrandMat,
+      );
+      roofDeck.position.y = h + 0.1;
+      roofDeck.castShadow = true;
+
+      const fasciaStripe = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.92, 0.22, d + 0.92)),
+        orangeBrandMat,
+      );
+      fasciaStripe.position.y = h - 0.22;
+
+      // FIXit คาร์แคร์ Signboards facing West (-X East Road) and South (+Z highway view)
+      const fixitTex = track(
+        createInteriorRoomSignTexture('FIXit คาร์แคร์', false, maxAnisotropy),
+      );
+      const fixitMat = track(new THREE.MeshBasicMaterial({ map: fixitTex, side: THREE.DoubleSide }));
+      const signWest = new THREE.Mesh(track(new THREE.PlaneGeometry(6.8, 1.35)), fixitMat);
+      signWest.rotation.y = -Math.PI / 2;
+      signWest.position.set(-w / 2 - 0.5, h + 0.22, 0);
+
+      const signSouth = new THREE.Mesh(track(new THREE.PlaneGeometry(5.6, 1.25)), fixitMat);
+      signSouth.position.set(0, h + 0.22, d / 2 + 0.5);
+
+      // Car inside the wash bay
+      const bayCar = new THREE.Group();
+      const bayCarBody = new THREE.Mesh(
+        track(new THREE.BoxGeometry(3.6, 0.76, 1.7)),
+        track(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.22, metalness: 0.2 })),
+      );
+      bayCarBody.position.y = 0.5;
+      bayCarBody.castShadow = true;
+      const bayCarCab = new THREE.Mesh(track(new THREE.BoxGeometry(1.85, 0.62, 1.45)), wallMat);
+      bayCarCab.position.set(0.25, 1.12, 0);
+      bayCar.position.set(-0.6, 0.32, 1.2);
+      bayCar.add(bayCarBody, bayCarCab);
+
+      group.add(
+        plinth,
+        washPad,
+        backWall,
+        officeBox,
+        roofDeck,
+        fasciaStripe,
+        signWest,
+        signSouth,
+        bayCar,
+      );
     } else if (b.style === 'sliding-gate') {
       // Sliding steel gate (closed by default, opens only for events)
       const capMat = track(

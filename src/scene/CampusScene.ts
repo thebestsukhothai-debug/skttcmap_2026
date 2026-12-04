@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   CAMPUS_BUILDINGS,
   CAMPUS_OVERVIEW_CAMERA,
+  CAMPUS_TRUE_NORTH_OFFSET_DEG,
   CampusBuilding,
 } from '../data/campusData';
 import { buildAllCampusBuildings, BuiltCampusAssets } from './buildingBuilder';
@@ -128,6 +129,7 @@ export class CampusScene {
   private nightPointLights: THREE.PointLight[] = [];
   private lampBulbMat!: THREE.MeshStandardMaterial;
   private lightPoolMat!: THREE.MeshBasicMaterial;
+  private roadRects: Array<{ x: number; z: number; w: number; d: number }> = [];
   private starsPoints!: THREE.Points;
   private starMat!: THREE.PointsMaterial;
   private moonMesh!: THREE.Mesh;
@@ -298,8 +300,9 @@ export class CampusScene {
     const dx = this.controls.target.x - this.camera.position.x;
     const dz = this.controls.target.z - this.camera.position.z;
     if (dx * dx + dz * dz <= 1e-4) return;
-    // Front gate (+Z) is South, back of campus (-Z) is North
-    const deg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+    // Calibrated to True Geographic North matching site plan (น. ~ -10° relative to campus -Z axis)
+    const deg =
+      ((Math.atan2(dx, -dz) * 180) / Math.PI - CAMPUS_TRUE_NORTH_OFFSET_DEG + 360) % 360;
     const rounded = Math.round(deg) % 360;
     if (rounded !== this.lastHeadingDeg) {
       this.lastHeadingDeg = rounded;
@@ -506,12 +509,12 @@ export class CampusScene {
       this.scene.add(m);
     });
 
-    // Main Campus paved courtyard base
+    // Main Campus paved courtyard base (widened East to X=+74 to accommodate East houses, Moto Parking & FIXit Car Care)
     const campusPad = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(138, 0.2, 232)),
+      this.track(new THREE.BoxGeometry(144, 0.2, 244)),
       this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 })),
     );
-    campusPad.position.set(0, -0.05, -2);
+    campusPad.position.set(2.0, -0.05, -8);
     campusPad.receiveShadow = true;
     this.scene.add(campusPad);
 
@@ -526,6 +529,7 @@ export class CampusScene {
     );
 
     const addRoad = (x: number, z: number, w: number, d: number) => {
+      this.roadRects.push({ x, z, w, d });
       const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(w, d)), roadMat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(x, 0.08, z);
@@ -533,13 +537,13 @@ export class CampusScene {
       this.scene.add(mesh);
     };
 
-    // Internal Road Network (matching Image 1)
-    addRoad(-2, 32, 7.5, 168); // Central Main Avenue (Gate Z=116 up to Lagoon Z=-52)
-    addRoad(-20, -82, 4.5, 70); // West Lagoon road
-    addRoad(22, -82, 4.5, 70); // East Lagoon road
-    addRoad(-51, -24, 4.5, 178); // West internal road
-    addRoad(59, 8, 4.8, 228); // East perimeter road extending down to South highway
-    addRoad(1, -117, 114, 4.5); // North perimeter road
+    // Internal Road Network
+    addRoad(-2, 34.5, 7.5, 163); // Central Main Avenue (Gate Z=116 up to T-junction Z=-47)
+    addRoad(-20.5, -72.45, 4.5, 58.3); // West Lagoon road (stops at road in front of F, no road on F's left)
+    addRoad(22.5, -72.45, 4.5, 58.3); // East Lagoon road (stops at road in front of F, no road on F's right)
+    addRoad(-51, -6.5, 4.8, 235); // Full-length West side road (Z=-124 to +111, meets rear road behind F)
+    addRoad(-54.6, 94.5, 3.0, 33); // Service apron connecting West road to Maintenance Warehouse & Rover Den (flush to front)
+    addRoad(59, -1.0, 4.8, 246); // Full-length East side road (Z=-124 to +122, meets rear road behind F)
 
     // East-West Cross Roads
     addRoad(-28, 72, 52, 4.5); // Between Q and L
@@ -547,34 +551,209 @@ export class CampusScene {
     addRoad(31, 61, 58, 4.5); // Between M and Football Field R
     addRoad(-28, 20, 52, 4.5); // Between K/N and J/S
     addRoad(-28, -13, 52, 4.5); // Between I/S and H/Supply
-    addRoad(0, -47, 118, 5.2); // Main E-W Cross Road south of Lagoon
+    addRoad(0, -45.5, 118, 4.6); // Main E-W Cross Road south of Lagoon & Shrine
+    addRoad(1, -101.6, 47.5, 4.5); // Cross Road directly in front of Building F (Electrical Power)
+    addRoad(4, -121.8, 114.8, 4.4); // Long rear road behind Building F connecting West (-51) to East (+59) side roads
 
-    // Campus Front Boundary Wall (South side at Z=113, main gate at center, event-only sliding gate at X=59)
+    // Road Center Traffic Divider Lines (เส้นจราจรแบ่งครึ่งถนนภายในวิทยาลัย)
+    const centerLineTransforms: Array<{ x: number; z: number; sx: number; sz: number }> = [];
+    const pushDashedLine = (
+      x1: number,
+      z1: number,
+      x2: number,
+      z2: number,
+      width = 0.22,
+      dashLen = 2.6,
+      gapLen = 2.0,
+    ) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const total = Math.hypot(dx, dz);
+      if (total < 0.5) return;
+      const step = dashLen + gapLen;
+      const isX = Math.abs(dx) >= Math.abs(dz);
+      for (let d = dashLen * 0.5; d < total; d += step) {
+        const t = d / total;
+        centerLineTransforms.push({
+          x: x1 + dx * t,
+          z: z1 + dz * t,
+          sx: isX ? dashLen : width,
+          sz: isX ? width : dashLen,
+        });
+      }
+    };
+
+    // Main N-S & Perimeter avenues (double-dashed/single-dashed yellow center dividers)
+    pushDashedLine(-2, -43, -2, 111.5, 0.24, 3.0, 2.0); // Central Main Avenue
+    pushDashedLine(-51, -119.5, -51, 109.5, 0.2, 2.8, 2.2); // Full-length West road behind Q
+    pushDashedLine(59, -119.5, 59, 110, 0.2, 2.8, 2.2); // Full-length East road
+    pushDashedLine(-20.5, -99, -20.5, -48.5, 0.18, 2.5, 2.0); // West Lagoon road
+    pushDashedLine(22.5, -99, 22.5, -48.5, 0.18, 2.5, 2.0); // East Lagoon road
+
+    // Major E-W cross roads center dividers
+    pushDashedLine(-48.5, -45.5, 56.5, -45.5, 0.2, 2.8, 2.1); // Main E-W Cross Road south of Lagoon
+    pushDashedLine(-18, -101.6, 20, -101.6, 0.18, 2.5, 2.0); // Road in front of Building F
+    pushDashedLine(-48.5, -121.8, 56.5, -121.8, 0.2, 2.8, 2.2); // Long rear road behind Building F
+    pushDashedLine(-48.5, 72, -5.5, 72, 0.18, 2.4, 2.0); // Q - L road
+    pushDashedLine(2.5, 80, 56.5, 80, 0.18, 2.4, 2.0); // Front Pond - M road
+    pushDashedLine(2.5, 61, 56.5, 61, 0.18, 2.4, 2.0); // M - Football R road
+    pushDashedLine(-48.5, 20, -5.5, 20, 0.18, 2.4, 2.0); // K/N - J/S road
+    pushDashedLine(-48.5, -13, -5.5, -13, 0.18, 2.4, 2.0); // I/S - H/Supply road
+
+    const roadLineGeo = this.track(new THREE.PlaneGeometry(1, 1));
+    roadLineGeo.rotateX(-Math.PI / 2);
+    const roadLineMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        roughness: 0.55,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    );
+    const roadLineInst = new THREE.InstancedMesh(roadLineGeo, roadLineMat, centerLineTransforms.length);
+    const lineDummy = new THREE.Object3D();
+    centerLineTransforms.forEach((item, i) => {
+      lineDummy.position.set(item.x, 0.092, item.z);
+      lineDummy.rotation.set(0, 0, 0);
+      lineDummy.scale.set(item.sx, 1, item.sz);
+      lineDummy.updateMatrix();
+      roadLineInst.setMatrixAt(i, lineDummy.matrix);
+    });
+    roadLineInst.instanceMatrix.needsUpdate = true;
+    roadLineInst.computeBoundingSphere();
+    this.scene.add(roadLineInst);
+
+    // Pedestrian crosswalk stripes at Main Entrance and T-junction before Lagoon Shrine
+    const crosswalkCoords: Array<{ x: number; z: number; sx: number; sz: number }> = [];
+    for (let cx = -4.8; cx <= 0.8; cx += 0.95) {
+      crosswalkCoords.push({ x: cx, z: 109.5, sx: 0.45, sz: 2.2 });
+      crosswalkCoords.push({ x: cx, z: -42.5, sx: 0.45, sz: 1.9 });
+    }
+    const crosswalkMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.55,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    );
+    const crosswalkInst = new THREE.InstancedMesh(roadLineGeo, crosswalkMat, crosswalkCoords.length);
+    crosswalkCoords.forEach((item, i) => {
+      lineDummy.position.set(item.x, 0.092, item.z);
+      lineDummy.rotation.set(0, 0, 0);
+      lineDummy.scale.set(item.sx, 1, item.sz);
+      lineDummy.updateMatrix();
+      crosswalkInst.setMatrixAt(i, lineDummy.matrix);
+    });
+    crosswalkInst.instanceMatrix.needsUpdate = true;
+    crosswalkInst.computeBoundingSphere();
+    this.scene.add(crosswalkInst);
+
+    // Campus Perimeter Boundary Wall (White concrete wall + royal-blue coping cap & pillars around all 4 sides)
     const wallMat = this.track(
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }),
     );
     const wallCapMat = this.track(
       new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 }),
     );
-    // West front wall
+    // South Front Walls (Z=113, main gate at center, event-only sliding gate at X=59)
     const wallW = new THREE.Mesh(this.track(new THREE.BoxGeometry(58, 2.0, 0.7)), wallMat);
     wallW.position.set(-39, 1.0, 113);
     wallW.castShadow = true;
     const wallWCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(58.4, 0.35, 0.9)), wallCapMat);
     wallWCap.position.set(-39, 2.1, 113);
-    // East front wall (between main gate X=6 and sliding gate post X=55)
+
     const wallE = new THREE.Mesh(this.track(new THREE.BoxGeometry(49, 2.0, 0.7)), wallMat);
     wallE.position.set(30.5, 1.0, 113);
     wallE.castShadow = true;
     const wallECap = new THREE.Mesh(this.track(new THREE.BoxGeometry(49.4, 0.35, 0.9)), wallCapMat);
     wallECap.position.set(30.5, 2.1, 113);
-    // East corner wall segment beyond the sliding gate (X=63 to X=69)
-    const wallECorner = new THREE.Mesh(this.track(new THREE.BoxGeometry(6, 2.0, 0.7)), wallMat);
-    wallECorner.position.set(66, 1.0, 113);
+
+    const wallECorner = new THREE.Mesh(this.track(new THREE.BoxGeometry(9.5, 2.0, 0.7)), wallMat);
+    wallECorner.position.set(67.75, 1.0, 113);
     wallECorner.castShadow = true;
-    const wallECornerCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(6.4, 0.35, 0.9)), wallCapMat);
-    wallECornerCap.position.set(66, 2.1, 113);
-    this.scene.add(wallW, wallWCap, wallE, wallECap, wallECorner, wallECornerCap);
+    const wallECornerCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(9.9, 0.35, 0.9)), wallCapMat);
+    wallECornerCap.position.set(67.75, 2.1, 113);
+
+    // West Perimeter Wall (X = -68.0, Z = -126.5 to +113)
+    const wallWest = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.7, 2.0, 240.2)), wallMat);
+    wallWest.position.set(-68.0, 1.0, -6.75);
+    wallWest.castShadow = true;
+    wallWest.receiveShadow = true;
+    const wallWestCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.9, 0.35, 240.4)), wallCapMat);
+    wallWestCap.position.set(-68.0, 2.1, -6.75);
+
+    // East Perimeter Wall (X = +72.5, Z = -126.5 to +113)
+    const wallEast = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.7, 2.0, 240.2)), wallMat);
+    wallEast.position.set(72.5, 1.0, -6.75);
+    wallEast.castShadow = true;
+    wallEast.receiveShadow = true;
+    const wallEastCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.9, 0.35, 240.4)), wallCapMat);
+    wallEastCap.position.set(72.5, 2.1, -6.75);
+
+    // North Perimeter Wall (Z = -126.5, X = -68.0 to +72.5)
+    const wallNorth = new THREE.Mesh(this.track(new THREE.BoxGeometry(141.2, 2.0, 0.7)), wallMat);
+    wallNorth.position.set(2.25, 1.0, -126.5);
+    wallNorth.castShadow = true;
+    wallNorth.receiveShadow = true;
+    const wallNorthCap = new THREE.Mesh(this.track(new THREE.BoxGeometry(141.4, 0.35, 0.9)), wallCapMat);
+    wallNorthCap.position.set(2.25, 2.1, -126.5);
+
+    this.scene.add(
+      wallW,
+      wallWCap,
+      wallE,
+      wallECap,
+      wallECorner,
+      wallECornerCap,
+      wallWest,
+      wallWestCap,
+      wallEast,
+      wallEastCap,
+      wallNorth,
+      wallNorthCap,
+    );
+
+    // Architectural Fence Pillars & Caps around all 4 sides (InstancedMesh)
+    const pillarCoords: Array<[number, number]> = [];
+    // South pillars along West & East front segments (clear of gates)
+    for (let px = -68; px <= -14; px += 13.5) pillarCoords.push([px, 113]);
+    for (let px = 18; px <= 52; px += 11.3) pillarCoords.push([px, 113]);
+    pillarCoords.push([72.5, 113]);
+    // West & East side pillars
+    for (let pz = -114; pz <= 100; pz += 14) {
+      pillarCoords.push([-68.0, pz]);
+      pillarCoords.push([72.5, pz]);
+    }
+    // North corner & rear pillars
+    for (let px = -68.0; px <= 72.6; px += 14.05) {
+      pillarCoords.push([px, -126.5]);
+    }
+
+    const fencePostGeo = this.track(new THREE.BoxGeometry(0.98, 2.25, 0.98));
+    fencePostGeo.translate(0, 1.125, 0);
+    const fencePostCapGeo = this.track(new THREE.BoxGeometry(1.16, 0.3, 1.16));
+    fencePostCapGeo.translate(0, 2.38, 0);
+
+    const fencePostInst = new THREE.InstancedMesh(fencePostGeo, wallMat, pillarCoords.length);
+    const fencePostCapInst = new THREE.InstancedMesh(fencePostCapGeo, wallCapMat, pillarCoords.length);
+    fencePostInst.castShadow = !this.isSoftwareGl;
+    fencePostInst.receiveShadow = true;
+
+    const pDummy = new THREE.Object3D();
+    pillarCoords.forEach(([px, pz], i) => {
+      pDummy.position.set(px, 0, pz);
+      pDummy.rotation.set(0, 0, 0);
+      pDummy.scale.set(1, 1, 1);
+      pDummy.updateMatrix();
+      fencePostInst.setMatrixAt(i, pDummy.matrix);
+      fencePostCapInst.setMatrixAt(i, pDummy.matrix);
+    });
+    fencePostInst.instanceMatrix.needsUpdate = true;
+    fencePostCapInst.instanceMatrix.needsUpdate = true;
+    fencePostInst.computeBoundingSphere();
+    fencePostCapInst.computeBoundingSphere();
+    this.scene.add(fencePostInst, fencePostCapInst);
 
     // Front South-East Pond (to the right of main entrance, matching Image 1)
     const pondCurb = new THREE.Mesh(
@@ -653,6 +832,63 @@ export class CampusScene {
     };
     makeRoadSign('ไป อุทยานประวัติศาสตร์สุโขทัย', 'left', -45, 134);
     makeRoadSign('เข้า เมืองสุโขทัย', 'right', 45, 134);
+
+    // Ground 3D North Compass Rose (สัญลักษณ์ทิศเหนือ น.) in NW corner pointing toward True North (-10° from -Z)
+    const compassGroup = new THREE.Group();
+    compassGroup.position.set(-60.5, 0.11, -111.5);
+    compassGroup.rotation.y = (-CAMPUS_TRUE_NORTH_OFFSET_DEG * Math.PI) / 180;
+
+    const cCanvas = document.createElement('canvas');
+    cCanvas.width = 256;
+    cCanvas.height = 256;
+    const cctx = cCanvas.getContext('2d')!;
+    cctx.fillStyle = '#f8fafc';
+    cctx.beginPath();
+    cctx.arc(128, 128, 122, 0, Math.PI * 2);
+    cctx.fill();
+    cctx.strokeStyle = '#1e3a8a';
+    cctx.lineWidth = 10;
+    cctx.stroke();
+
+    // Red North arrowhead + South gray tail
+    cctx.fillStyle = '#dc2626';
+    cctx.beginPath();
+    cctx.moveTo(128, 34);
+    cctx.lineTo(156, 128);
+    cctx.lineTo(100, 128);
+    cctx.closePath();
+    cctx.fill();
+
+    cctx.fillStyle = '#94a3b8';
+    cctx.beginPath();
+    cctx.moveTo(128, 222);
+    cctx.lineTo(156, 128);
+    cctx.lineTo(100, 128);
+    cctx.closePath();
+    cctx.fill();
+
+    cctx.fillStyle = '#0f172a';
+    cctx.font = 'bold 34px sans-serif';
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+    cctx.fillText('น.', 128, 22);
+
+    const compassTex = this.track(new THREE.CanvasTexture(cCanvas));
+    compassTex.colorSpace = THREE.SRGBColorSpace;
+    compassTex.anisotropy = maxAniso;
+
+    const compassRing = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(4.4, 4.6, 0.16, 24)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.55 })),
+    );
+    const compassDisc = new THREE.Mesh(
+      this.track(new THREE.CircleGeometry(4.15, 24)),
+      this.track(new THREE.MeshStandardMaterial({ map: compassTex, roughness: 0.6 })),
+    );
+    compassDisc.rotation.x = -Math.PI / 2;
+    compassDisc.position.y = 0.09;
+    compassGroup.add(compassRing, compassDisc);
+    this.scene.add(compassGroup);
   }
 
   private buildBuildings() {
@@ -666,21 +902,20 @@ export class CampusScene {
     // Tree locations matching Image 1: around Central Lagoon, Front Pond, R, Q, roads, and perimeter
     const treeCoords: Array<[number, number]> = [];
 
-    // Around Central Lagoon (West & East banks)
+    // Around Central Lagoon (restored around all 4 sides along the outer edge of the footpath)
     for (let z = -94; z <= -52; z += 6) {
-      treeCoords.push([-17.5, z]);
-      treeCoords.push([19.5, z]);
+      treeCoords.push([-17.3, z]);
+      treeCoords.push([19.3, z]);
     }
-    // North & South of Lagoon
+    // North & South banks of Lagoon (keeping clear of LAGOON_SHRINE at X=-2, Z=-51.2)
     for (let x = -12; x <= 14; x += 6.5) {
-      treeCoords.push([x, -97.5]);
-      if (Math.abs(x - 1) > 4) treeCoords.push([x, -50.5]);
+      treeCoords.push([x, -97.6]);
+      if (x < -5.5 || x > 2.5) treeCoords.push([x, -51.1]);
     }
 
-    // Front Pond North & South tree lines
+    // Front Pond North tree line (South bank stays clear for South curved carport aisle)
     for (let x = 11; x <= 53; x += 6) {
       treeCoords.push([x, 83]);
-      treeCoords.push([x, 107]);
     }
 
     // Around Football Field R
@@ -692,8 +927,8 @@ export class CampusScene {
       treeCoords.push([x, 55.5]);
     }
 
-    // Plaza Q trees
-    treeCoords.push([-48, 78], [-48, 102], [-10, 78], [-10, 96]);
+    // Plaza Q trees (pulled inward clear of extended West road X=-51)
+    treeCoords.push([-46.2, 78], [-46.2, 102], [-10, 78], [-10, 96]);
 
     // Between B/C, D/E, F, L/K, G/H
     for (let x = -46; x <= -28; x += 5.5) {
@@ -706,19 +941,39 @@ export class CampusScene {
       treeCoords.push([x, -90]);
     }
     treeCoords.push([-25, -108], [-19, -108], [21, -108], [27, -108]);
-    treeCoords.push([-42, -30], [-28, -30], [-14, -18], [-14, -38]);
-    treeCoords.push([-25, 10], [-25, -3], [-24, 53]);
+    treeCoords.push([-42, -31], [-28, -31]); // Removed [-14,-18] and [-14,-38] embedded near Supply
+    treeCoords.push([-25, 10], [-23.5, -3], [-22.5, 53]);
 
     // Outer perimeter natural tree groves
-    for (let z = -120; z <= 105; z += 14) {
+    for (let z = -124; z <= 105; z += 14) {
       treeCoords.push([-76, z]);
-      treeCoords.push([74, z]);
+      treeCoords.push([78.5, z]);
     }
     for (let x = -70; x <= 70; x += 14) {
-      treeCoords.push([x, -128]);
+      treeCoords.push([x, -131]);
     }
 
-    const count = treeCoords.length;
+    // Filter out any candidate tree overlapping a building footprint, Lagoon footpath, or roads
+    const openAreas = new Set(['R', 'T', 'S', 'O', 'Q', 'GATE', 'EAST_GATE', 'FLAGPOLE', 'LAGOON']);
+    const safeTreeCoords = treeCoords.filter(([tx, tz]) => {
+      // Keep clear of Central Lagoon water & stone bank curb (trees sit cleanly along the outer footpath rim)
+      if (tx >= -16.1 && tx <= 18.1 && tz >= -96.5 && tz <= -52.5) return false;
+      // Keep clear of Supply garden (World [-20..-9, -40..-28]) which already has its own 2 bespoke trees
+      if (tx >= -21.0 && tx <= -8.0 && tz >= -41.0 && tz <= -27.0) return false;
+      // Keep clear of solid buildings
+      for (const b of CAMPUS_BUILDINGS) {
+        if (openAreas.has(b.id)) continue;
+        const [bx, , bz] = b.position;
+        const [bw, , bd] = b.size;
+        const pad = 1.6;
+        if (Math.abs(tx - bx) < bw / 2 + pad && Math.abs(tz - bz) < bd / 2 + pad) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const count = safeTreeCoords.length;
     const trunkGeo = this.track(new THREE.CylinderGeometry(0.32, 0.48, 2.2, 6));
     trunkGeo.translate(0, 1.1, 0);
     const trunkMat = this.track(
@@ -746,12 +1001,15 @@ export class CampusScene {
       new THREE.Color('#65a30d'),
     ];
 
-    treeCoords.forEach(([tx, tz], i) => {
-      const jitterX = Math.sin(i * 12.9898) * 0.6;
-      const jitterZ = Math.cos(i * 78.233) * 0.6;
+    safeTreeCoords.forEach(([tx, tz], i) => {
+      const isLagoonRim = tx >= -18.2 && tx <= 20.2 && tz >= -98.6 && tz <= -50.4;
+      const jitterScale = isLagoonRim ? 0.16 : 0.6;
+      const jitterX = Math.sin(i * 12.9898) * jitterScale;
+      const jitterZ = Math.cos(i * 78.233) * jitterScale;
       const scale = 0.85 + ((i * 17) % 10) * 0.032;
+      const baseY = isLagoonRim ? 0.2 : 0;
 
-      dummy.position.set(tx + jitterX, 0, tz + jitterZ);
+      dummy.position.set(tx + jitterX, baseY, tz + jitterZ);
       dummy.rotation.set(0, (i * 1.37) % (Math.PI * 2), 0);
       dummy.scale.set(scale, scale, scale);
       dummy.updateMatrix();
@@ -771,12 +1029,12 @@ export class CampusScene {
   }
 
   private buildStreetLamps() {
-    const lampCoords: Array<[number, number]> = [
-      [-6.5, 111],
-      [2.5, 111],
+    const rawLampCoords: Array<[number, number]> = [
+      [-6.5, 110.5],
+      [2.5, 110.5],
       [-6.5, 92],
       [2.5, 92],
-      [-6.5, 72],
+      [-6.5, 69.0],
       [2.5, 72],
       [-6.5, 52],
       [2.5, 52],
@@ -788,20 +1046,44 @@ export class CampusScene {
       [2.5, -8],
       [-6.5, -28],
       [2.5, -28],
-      [-6.5, -45],
-      [2.5, -45],
-      [-23, -45],
-      [25, -45],
-      [-22, -64],
-      [-22, -84],
-      [24, -64],
-      [24, -84],
-      [-32, 70],
-      [24, 78.5],
-      [43, 78.5],
-      [-32, 18],
-      [-32, -15],
+      [-6.5, -42.5],
+      [2.5, -42.5],
+      [-23.4, -42.5],
+      [25.4, -42.5],
+      [-23.4, -64],
+      [-23.4, -84],
+      [25.4, -64],
+      [25.4, -84],
+      [-11, -104.6],
+      [13, -104.6],
+      [-25, -124.8],
+      [27, -124.8],
+      [-32, 69.0],
+      [24, 77.0],
+      [43, 77.0],
+      [-32, 17.0],
+      [-32, -16.0],
+      [-47.9, 60],
+      [-47.9, 78],
+      [-47.9, 96],
+      [-47.9, 105.5],
+      [62.0, -84],
+      [62.0, -38],
+      [62.0, 12],
+      [62.0, 58],
+      [62.0, 99],
     ];
+
+    // Enforce zero street lamps inside any road surface
+    const lampCoords = rawLampCoords.filter(([lx, lz]) => {
+      const pad = 0.45;
+      for (const r of this.roadRects) {
+        if (Math.abs(lx - r.x) < r.w / 2 + pad && Math.abs(lz - r.z) < r.d / 2 + pad) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     const count = lampCoords.length;
     const poleGeo = this.track(new THREE.CylinderGeometry(0.12, 0.18, 4.6, 6));
@@ -858,17 +1140,18 @@ export class CampusScene {
 
     this.scene.add(poleInst, bulbInst, poolInst);
 
-    // 8 strategic real PointLights for authentic warm illumination at night
     const lightHubs: Array<[number, number, number]> = [
-      [-2, 108, 48], // Main Gate & Guardhouse
-      [-30, 88, 45], // Plaza Q
+      [-2, 108, 66], // Main Gate, Guardhouse & South Arched Carports
+      [-42, 92, 65], // Plaza Q, Maintenance Warehouse & Rover Den
       [30, 70, 58], // Admin M Twin & SOJ
       [32, 29, 56], // Football Field R floodlight
       [-35, 50, 50], // Hall L
       [32, -16, 55], // Dome O
       [-35, -32, 48], // Workshops G/H
-      [1, -72, 60], // Central Lagoon
-      [1, -104, 52], // North F
+      [1, -74, 62], // Central Lagoon & Shrine
+      [1, -108, 52], // North F & Front Road
+      [64, -45, 65], // East Teacher Houses 15–25
+      [64, 74, 68], // East Motorcycle Parking & FIXit Car Care
     ];
 
     lightHubs.forEach(([px, pz, dist]) => {
@@ -941,8 +1224,8 @@ export class CampusScene {
     const fishColors = [0xfb923c, 0xef4444, 0xfacc15, 0xf8fafc, 0x38bdf8];
 
     const ponds = [
-      // Central Lagoon (X=1, Z=-73, W=32, D=44)
-      { centerX: 1, centerZ: -73, halfW: 12.5, halfD: 18.5, count: 9 },
+      // Central Lagoon (X=1, Z=-74.5, W=32, D=42)
+      { centerX: 1, centerZ: -74.5, halfW: 12.5, halfD: 17.5, count: 9 },
       // Front Pond (X=32, Z=95, W=45.5, D=19.5)
       { centerX: 32, centerZ: 95, halfW: 19.0, halfD: 7.2, count: 6 },
     ];
@@ -1193,11 +1476,18 @@ export class CampusScene {
       // Front boundary walls (Z = 113)
       { minX: -68.5, maxX: -9.8, minZ: 112.4, maxZ: 113.6 },
       { minX: 5.8, maxX: 55.2, minZ: 112.4, maxZ: 113.6 },
-      { minX: 62.8, maxX: 69.5, minZ: 112.4, maxZ: 113.6 },
+      { minX: 62.8, maxX: 73.1, minZ: 112.4, maxZ: 113.6 },
+      // West, East & North perimeter walls
+      { minX: -68.6, maxX: -67.4, minZ: -127.0, maxZ: 113.6 },
+      { minX: 72.0, maxX: 73.1, minZ: -127.0, maxZ: 113.6 },
+      { minX: -68.6, maxX: 73.1, minZ: -127.1, maxZ: -125.9 },
       // East sliding gate (blocks only when closed)
       { minX: 55.2, maxX: 62.8, minZ: 112.4, maxZ: 113.6, isEastGate: true },
-      // Water ponds
-      { minX: -15.8, maxX: 17.8, minZ: -95.8, maxZ: -50.2 }, // Central Lagoon
+      // Small center tables in C's 2 modern seating pavilions (leaving their decks walkable)
+      { minX: -44.2, maxX: -43.0, minZ: -49.5, maxZ: -48.5 },
+      { minX: -33.0, maxX: -31.8, minZ: -49.5, maxZ: -48.5 },
+      // Water ponds (Lagoon perimeter footpath around [-17.9..19.9, -98.4..-50.6] stays walkable!)
+      { minX: -15.7, maxX: 17.7, minZ: -96.2, maxZ: -52.8 }, // Central Lagoon water
       { minX: 8.2, maxX: 55.8, minZ: 84.2, maxZ: 105.8 }, // Front SE Pond
     );
   }
@@ -1207,12 +1497,20 @@ export class CampusScene {
     if (x >= 31 && x <= 49 && z >= -112 && z <= -88) return 0.24; // Futsal T
     if (x >= -19.5 && x <= -8.5 && z >= -7 && z <= 15) return 0.2; // Takraw S
     if (x >= -49 && x <= -11 && z >= 79 && z <= 103) return 0.2; // Plaza Q
+    if (x >= -17.9 && x <= 19.9 && z >= -98.4 && z <= -50.6) return 0.22; // Lagoon perimeter footpath
+    if (
+      z >= -50.4 &&
+      z <= -47.6 &&
+      ((x >= -46.0 && x <= -41.2) || (x >= -34.8 && x <= -30.0))
+    ) {
+      return 0.22; // C modern seating pavilion decks
+    }
     return 0.08;
   }
 
   private resolveWalkCollisions(x: number, z: number, radius = 0.48): { x: number; z: number } {
-    let rx = THREE.MathUtils.clamp(x, -66.5, 67.5);
-    let rz = THREE.MathUtils.clamp(z, -124, 136);
+    let rx = THREE.MathUtils.clamp(x, -67.2, 71.5);
+    let rz = THREE.MathUtils.clamp(z, -125.7, 136);
 
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < this.walkColliders.length; i++) {
@@ -1313,8 +1611,34 @@ export class CampusScene {
           tx = 59;
           tz = 118;
         } else if (b.id === 'LAGOON') {
+          tx = 5.5;
+          tz = -51.7;
+        } else if (b.id === 'LAGOON_SHRINE') {
+          tx = -2;
+          tz = -46.0;
+        } else if (
+          b.id === 'BUILDING_MAINT' ||
+          b.id === 'ROVER_DEN' ||
+          (b.id.startsWith('HOUSE_') && b.position[0] < 0) ||
+          b.id === 'TOILET_F' ||
+          b.id === 'TOILET_M' ||
+          b.id === 'GARAGE_9'
+        ) {
+          tx = -51.5;
+          tz = b.position[2];
+        } else if (
+          (b.id.startsWith('HOUSE_') && b.position[0] > 0) ||
+          b.id === 'MOTO_PARKING' ||
+          b.id === 'CAR_CARE'
+        ) {
+          tx = 59.0;
+          tz = b.position[2];
+        } else if (b.id === 'SUPPLY') {
+          tx = -7.2;
+          tz = -22.5;
+        } else if (b.id === 'F') {
           tx = 1;
-          tz = -47;
+          tz = -101.6;
         } else if (b.id === 'Q' || b.id === 'R' || b.id === 'T' || b.id === 'S' || b.id === 'O') {
           tx = b.position[0];
           tz = b.position[2] + Math.min(8, b.size[2] * 0.3);
