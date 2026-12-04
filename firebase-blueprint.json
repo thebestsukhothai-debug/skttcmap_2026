@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "MapStats": {
+      "title": "MapStats",
+      "description": "Aggregate visitor statistics for the Sukhothai Technical College 3D Campus Map (overall and per-day counters).",
+      "type": "object",
+      "properties": {
+        "totalVisits": {
+          "type": "integer",
+          "description": "Total accumulated visit count."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest visit increment."
+        }
+      },
+      "required": ["totalVisits", "updatedAt"]
+    },
+    "ActiveViewer": {
+      "title": "ActiveViewer",
+      "description": "Heartbeat presence record for a browser session currently viewing the 3D campus map.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Random client session identifier matching the document ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online"],
+          "description": "Active presence status flag."
+        },
+        "deviceType": {
+          "type": "string",
+          "enum": ["mobile", "desktop"],
+          "description": "Device form factor bucket."
+        },
+        "enteredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the viewer opened the map."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via periodic heartbeat while the map remains open."
+        }
+      },
+      "required": ["sessionId", "status", "deviceType", "enteredAt", "lastSeen"]
+    },
+    "VisitLog": {
+      "title": "VisitLog",
+      "description": "Append-only visit record created each time the map link is opened.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Random session ID associated with the visit."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Thailand local calendar date YYYY-MM-DD."
+        },
+        "deviceType": {
+          "type": "string",
+          "enum": ["mobile", "desktop"],
+          "description": "Device form factor bucket."
+        },
+        "visitedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the visit."
+        }
+      },
+      "required": ["sessionId", "dateKey", "deviceType", "visitedAt"]
+    }
+  },
+  "firestore": {
+    "/map_stats/{statId}": {
+      "schema": { "$ref": "#/entities/MapStats" },
+      "description": "Overall ('campus_map') and daily ('day_YYYY_MM_DD') visit counters."
+    },
+    "/active_viewers/{sessionId}": {
+      "schema": { "$ref": "#/entities/ActiveViewer" },
+      "description": "Active visitor presence sessions updated by heartbeat."
+    },
+    "/visit_logs/{visitId}": {
+      "schema": { "$ref": "#/entities/VisitLog" },
+      "description": "Append-only visit log entry recorded whenever the map link is loaded."
+    }
+  }
+}

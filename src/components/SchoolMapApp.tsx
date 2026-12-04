@@ -16,6 +16,7 @@ import {
   Sunrise,
   Sunset,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +26,7 @@ import {
   FloorPlanSlot,
 } from '../data/campusData';
 import { CampusScene, ProjectedLabel, StudentGender } from '../scene/CampusScene';
+import { subscribeVisitorStats, VisitorStatsState } from '../services/visitorStats';
 
 const CATEGORY_TABS: Array<{ id: CampusCategory; label: string }> = [
   { id: 'all', label: 'ทั้งหมด' },
@@ -122,6 +124,23 @@ export default function SchoolMapApp() {
   const [hintPhase, setHintPhase] = useState<'visible' | 'fading' | 'hidden'>('visible');
   const [leftHintDismissed, setLeftHintDismissed] = useState<boolean>(false);
   const [rightHintDismissed, setRightHintDismissed] = useState<boolean>(false);
+  const [visitorStats, setVisitorStats] = useState<VisitorStatsState>({
+    activeViewers: null,
+    totalVisits: null,
+    todayVisits: null,
+    loading: true,
+  });
+  const [showTodayDetail, setShowTodayDetail] = useState<boolean>(false);
+  const [devCreditExpanded, setDevCreditExpanded] = useState<boolean>(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribeVisitorStats((nextStats) => {
+      setVisitorStats(nextStats);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const fadeTimer = window.setTimeout(() => {
@@ -852,6 +871,47 @@ export default function SchoolMapApp() {
             </span>
           </button>
         </div>
+
+        {/* Live Active Viewers & Persistent Visit Counter */}
+        <button
+          type="button"
+          onClick={() => setShowTodayDetail((v) => !v)}
+          title="สถิติผู้เข้าชมแผนที่วิทยาลัย (คลิกเพื่อดูยอดวันนี้)"
+          className={`flex items-center gap-2 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+        >
+          <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          <span className="tabular-nums">
+            กำลังชม{' '}
+            <strong className="font-display font-bold">
+              {visitorStats.activeViewers !== null
+                ? visitorStats.activeViewers.toLocaleString('th-TH')
+                : '…'}
+            </strong>{' '}
+            คน
+          </span>
+          <span aria-hidden="true" className={mutedText}>
+            ·
+          </span>
+          <span className="tabular-nums">
+            ทั้งหมด{' '}
+            <strong className="font-display font-bold text-blue-500">
+              {visitorStats.totalVisits !== null
+                ? visitorStats.totalVisits.toLocaleString('th-TH')
+                : '…'}
+            </strong>{' '}
+            ครั้ง
+          </span>
+          {showTodayDetail && visitorStats.todayVisits !== null && (
+            <>
+              <span aria-hidden="true" className={mutedText}>
+                ·
+              </span>
+              <span className={`tabular-nums ${mutedText}`}>
+                วันนี้ {visitorStats.todayVisits.toLocaleString('th-TH')}
+              </span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Selected Building Detail Card (Bottom Center) */}
@@ -1289,6 +1349,38 @@ export default function SchoolMapApp() {
             </div>
           )}
         </>
+      )}
+
+      {/* Subtle Bottom-Left Developer Credit (auto-hides when sidebar, walk joystick, or detail card is active) */}
+      {!contextLost && !sidebarOpen && !walkMode && !selectedBuilding && (
+        <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-10 max-w-[calc(100vw-1.5rem)]">
+          {/* Desktop / Tablet: Slim subtle one-line watermark card */}
+          <div
+            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] shadow-sm opacity-85 hover:opacity-100 transition-opacity whitespace-nowrap ${panelSurface}`}
+          >
+            <span className={mutedText}>ผู้พัฒนา :</span>
+            <span className="font-medium">นายสราวุธ ภู่แขวงแสง</span>
+            <span className={mutedText}>ครูแผนกวิชาช่างก่อสร้าง</span>
+          </div>
+
+          {/* Mobile: Compact tap-to-expand badge so it never clutters small screens */}
+          <button
+            type="button"
+            onClick={() => setDevCreditExpanded((v) => !v)}
+            aria-expanded={devCreditExpanded}
+            className={`sm:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] shadow-sm opacity-90 cursor-pointer transition-colors text-left ${panelSurface}`}
+          >
+            {devCreditExpanded ? (
+              <span className="leading-snug">
+                <span className={mutedText}>ผู้พัฒนา : </span>
+                <span className="font-medium">นายสราวุธ ภู่แขวงแสง</span>{' '}
+                <span className={mutedText}>ครูแผนกวิชาช่างก่อสร้าง</span>
+              </span>
+            ) : (
+              <span className={`font-medium ${mutedText}`}>ผู้พัฒนา</span>
+            )}
+          </button>
+        </div>
       )}
 
       {/* Subtle Bottom-Right Controls Guide when no card overlaps */}

@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSessionId(id) {
+      return id is string
+        && id.size() >= 12
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStatDocId(statId) {
+      return statId == 'campus_map' || statId.matches('^day_[0-9]{4}_[0-9]{2}_[0-9]{2}$');
+    }
+
+    function isValidMapStats(data) {
+      return data.keys().hasAll(['totalVisits', 'updatedAt'])
+        && data.keys().hasOnly(['totalVisits', 'updatedAt'])
+        && data.totalVisits is int
+        && data.totalVisits >= 1
+        && data.updatedAt == request.time;
+    }
+
+    function isValidActiveViewer(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'status', 'deviceType', 'enteredAt', 'lastSeen'])
+        && data.keys().hasOnly(['sessionId', 'status', 'deviceType', 'enteredAt', 'lastSeen'])
+        && data.sessionId is string
+        && data.sessionId == sessionId
+        && data.sessionId.size() >= 12
+        && data.sessionId.size() <= 64
+        && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status is string
+        && data.status == 'online'
+        && data.deviceType in ['mobile', 'desktop']
+        && data.enteredAt is timestamp
+        && data.lastSeen == request.time;
+    }
+
+    function isValidVisitLog(data) {
+      return data.keys().hasAll(['sessionId', 'dateKey', 'deviceType', 'visitedAt'])
+        && data.keys().hasOnly(['sessionId', 'dateKey', 'deviceType', 'visitedAt'])
+        && data.sessionId is string
+        && data.sessionId.size() >= 12
+        && data.sessionId.size() <= 64
+        && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.dateKey is string
+        && data.dateKey.size() == 10
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.deviceType in ['mobile', 'desktop']
+        && data.visitedAt == request.time;
+    }
+
+    // Connection health check doc
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Aggregate visitor counters (single-doc get + atomic +1 increment only)
+    match /map_stats/{statId} {
+      allow get: if isValidStatDocId(statId);
+      allow create: if isValidStatDocId(statId)
+        && isValidMapStats(incoming())
+        && incoming().totalVisits == 1;
+      allow update: if isValidStatDocId(statId)
+        && isValidMapStats(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['totalVisits', 'updatedAt'])
+        && incoming().totalVisits == existing().totalVisits + 1;
+    }
+
+    // Real-time active viewer presence heartbeats (no PII)
+    match /active_viewers/{sessionId} {
+      allow get: if isValidSessionId(sessionId);
+      allow list: if resource.data.status == 'online' && request.query.limit <= 500;
+      allow create: if isValidSessionId(sessionId)
+        && isValidActiveViewer(incoming(), sessionId)
+        && incoming().enteredAt == request.time;
+      allow update: if isValidSessionId(sessionId)
+        && isValidActiveViewer(incoming(), sessionId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeen', 'deviceType'])
+        && incoming().enteredAt == existing().enteredAt
+        && incoming().sessionId == existing().sessionId
+        && incoming().status == existing().status;
+      allow delete: if isValidSessionId(sessionId);
+    }
+
+    // Append-only visit logs created each time someone opens the map link
+    match /visit_logs/{visitId} {
+      allow create: if isValidId(visitId) && isValidVisitLog(incoming());
+    }
+  }
+}

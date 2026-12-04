@@ -1358,6 +1358,11 @@ export class CampusScene {
     this.builtAssets.adminCutaway?.setFloor(floor);
 
     if (floor !== null) {
+      if (this.walkMode) {
+        this.walkMode = false;
+        this.studentRig.root.visible = false;
+        this.controls.enabled = true;
+      }
       const b = CAMPUS_BUILDINGS.find((item) => item.id === 'M');
       if (b) {
         const floorLookY = 1.6 + (floor - 1) * 3.3;
@@ -1379,6 +1384,16 @@ export class CampusScene {
     if (id !== 'M') {
       this.builtAssets.adminCutaway?.setFloor(null);
       this.builtAssets.adminCutaway?.setHighlightedRoom(null);
+    }
+
+    if (this.walkMode) {
+      if (id === null) {
+        this.walkMode = false;
+        this.studentRig.root.visible = false;
+        this.controls.enabled = true;
+      } else {
+        return;
+      }
     }
 
     if (!id) {
