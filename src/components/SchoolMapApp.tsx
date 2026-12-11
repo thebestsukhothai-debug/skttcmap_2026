@@ -546,6 +546,10 @@ export default function SchoolMapApp() {
     ? 'bg-slate-900/92 text-slate-100 border-slate-700/80'
     : 'bg-white/95 text-slate-900 border-slate-200/90';
 
+  const solidPanelSurface = timeInfo.isNight
+    ? 'bg-slate-900 text-slate-100 border-slate-700'
+    : 'bg-white text-slate-900 border-slate-200';
+
   const hintSurface = timeInfo.isNight
     ? 'bg-slate-800/95 text-sky-100 border-slate-600/90'
     : 'bg-sky-50/95 text-slate-700 border-sky-200/90';
@@ -556,10 +560,11 @@ export default function SchoolMapApp() {
 
   const mutedText = timeInfo.isNight ? 'text-slate-400' : 'text-slate-500';
 
+  const anyRightPopoverOpen = weatherPanelOpen || airPanelOpen || timePanelOpen;
   const showLeftHint =
     !contextLost && !sidebarOpen && !leftHintDismissed && hintPhase !== 'hidden';
   const showRightHint =
-    !contextLost && !timePanelOpen && !rightHintDismissed && hintPhase !== 'hidden';
+    !contextLost && !anyRightPopoverOpen && !rightHintDismissed && hintPhase !== 'hidden';
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-sky-200">
@@ -649,17 +654,18 @@ export default function SchoolMapApp() {
       {/* Left Collapsible Building & Department Navigation */}
       {!sidebarOpen ? (
         <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={handleToggleSidebar}
               aria-expanded={false}
               title="เปิดรายชื่อแผนกและอาคาร"
-              className={`pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+              className={`pointer-events-auto flex items-center gap-1.5 sm:gap-2 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-lg text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
             >
-              <Building2 className="w-4 h-4 text-blue-500 shrink-0" />
-              <span className="font-display font-semibold">รายชื่อแผนก</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+              <Building2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-500 shrink-0" />
+              <span className="font-display font-semibold sm:hidden">แผนก</span>
+              <span className="font-display font-semibold hidden sm:inline">รายชื่อแผนก</span>
+              <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-75 shrink-0" />
             </button>
 
             <button
@@ -667,14 +673,17 @@ export default function SchoolMapApp() {
               onClick={handleToggleWalkMode}
               aria-pressed={walkMode}
               title="สลับโหมดตัวละครนักเรียนเดินสำรวจ (มุมมองบุคคลที่ 3)"
-              className={`pointer-events-auto flex items-center gap-1.5 px-3 py-2 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+              className={`pointer-events-auto flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-lg text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                 walkMode
                   ? 'bg-blue-600 text-white border-blue-400 hover:bg-blue-700'
                   : panelSurface
               }`}
             >
-              <Footprints className={`w-4 h-4 shrink-0 ${walkMode ? 'text-amber-300' : 'text-blue-500'}`} />
-              <span className="font-display font-semibold">
+              <Footprints className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${walkMode ? 'text-amber-300' : 'text-blue-500'}`} />
+              <span className="font-display font-semibold sm:hidden">
+                {walkMode ? 'ออก' : 'เดิน'}
+              </span>
+              <span className="font-display font-semibold hidden sm:inline">
                 {walkMode ? 'ออกโหมดเดิน' : 'เดินสำรวจ'}
               </span>
             </button>
@@ -868,45 +877,15 @@ export default function SchoolMapApp() {
         </aside>
       )}
 
-      {/* Right-Side PM 2.5, Weather (TMD Sukhothai), Day/Night Time Control & Quick Tools */}
-      <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-2">
-        {/* Top Row: Live PM 2.5 Badge + Weather Widget + Time Control */}
-        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-[calc(100vw-1.5rem)]">
-          {/* Compact PM 2.5 Air Quality Badge */}
-          <button
-            type="button"
-            onClick={handleToggleAirPanel}
-            aria-expanded={airPanelOpen}
-            title={`คุณภาพอากาศ PM 2.5 สุโขทัย: ${
-              effectivePm25 !== null ? `${effectivePm25.toFixed(1)} µg/m³` : 'กำลังโหลด'
-            }${effectiveAirInfo ? ` (${effectiveAirInfo.levelLabelTh})` : ''}`}
-            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 shadow-lg cursor-pointer transition-colors hover:bg-blue-500/10 whitespace-nowrap ${panelSurface}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`w-2.5 h-2.5 rounded-sm shrink-0 ${airUiMeta.dotColor}`}
-            />
-            <span className={`text-[11px] font-medium ${mutedText}`}>PM2.5</span>
-            <span className="font-display text-xs font-bold tabular-nums">
-              {effectivePm25 !== null
-                ? Math.round(effectivePm25)
-                : airLoading
-                  ? '…'
-                  : '--'}
-            </span>
-            {effectiveAirInfo && (
-              <span className={`hidden md:inline text-[11px] font-semibold ${airUiMeta.textClass}`}>
-                {airUiMeta.shortTh}
-              </span>
-            )}
-            {airPanelOpen ? (
-              <ChevronUp className="w-3.5 h-3.5 opacity-75 shrink-0" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
-            )}
-          </button>
-
-          {/* Compact TMD Weather Badge + Quick 3D On/Off Toggle */}
+      {/* Right-Side Compact Weather + PM 2.5 + Time Control & Quick Tools */}
+      <div
+        className={`absolute top-3 right-3 sm:top-4 sm:right-4 flex flex-col items-end gap-1.5 sm:gap-2 ${
+          anyRightPopoverOpen ? 'z-30' : 'z-20'
+        }`}
+      >
+        {/* Slim Top-Right Row: Unified Weather/PM2.5 Pill + Time Control */}
+        <div className="flex items-center justify-end gap-1 sm:gap-2">
+          {/* Unified Weather + PM 2.5 Split Button */}
           <div
             className={`flex items-center rounded-xl border shadow-lg overflow-hidden transition-colors ${panelSurface}`}
           >
@@ -914,49 +893,51 @@ export default function SchoolMapApp() {
               type="button"
               onClick={handleToggleWeatherPanel}
               aria-expanded={weatherPanelOpen}
-              title={`สภาพอากาศสุโขทัย (กรมอุตุนิยมวิทยา): ${weatherMeta.labelTh}${
+              title={`สภาพอากาศสุโขทัย: ${weatherMeta.labelTh}${
                 weatherData ? ` · ${weatherData.temperatureC.toFixed(1)}°C` : ''
               }`}
-              className="flex items-center gap-1.5 px-2.5 py-2 cursor-pointer transition-colors hover:bg-blue-500/10 whitespace-nowrap"
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 cursor-pointer transition-colors whitespace-nowrap ${
+                weatherPanelOpen
+                  ? 'bg-blue-600 text-white'
+                  : 'hover:bg-blue-500/10'
+              }`}
             >
-              {renderWeatherIcon(effectiveCondition, timeInfo.isNight)}
-              <span className="font-display text-xs font-bold tabular-nums">
+              {renderWeatherIcon(effectiveCondition, timeInfo.isNight, 'w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0')}
+              <span className="font-display text-[11px] sm:text-xs font-bold tabular-nums">
                 {weatherData
-                  ? `${Math.round(weatherData.temperatureC)}°C`
+                  ? `${Math.round(weatherData.temperatureC)}°`
                   : weatherLoading
-                    ? '…°C'
-                    : '--°C'}
+                    ? '…'
+                    : '--'}
+                <span className="hidden sm:inline">C</span>
               </span>
-              <span className={`hidden sm:inline text-[11px] font-medium ${mutedText}`}>
-                {weatherMeta.shortTh}
-              </span>
-              {weatherPanelOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 opacity-75 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
-              )}
             </button>
 
             <button
               type="button"
-              onClick={() => setWeatherEnabled((v) => !v)}
-              aria-pressed={weatherEnabled}
-              title={
-                weatherEnabled
-                  ? 'ปิดเอฟเฟกต์สภาพอากาศและฝุ่นใน 3 มิติ'
-                  : 'เปิดเอฟเฟกต์สภาพอากาศและฝุ่นใน 3 มิติ'
-              }
-              className={`px-2 py-2 border-l text-[11px] font-display font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+              onClick={handleToggleAirPanel}
+              aria-expanded={airPanelOpen}
+              title={`คุณภาพอากาศ PM 2.5 สุโขทัย: ${
+                effectivePm25 !== null ? `${effectivePm25.toFixed(1)} µg/m³` : 'กำลังโหลด'
+              }${effectiveAirInfo ? ` (${effectiveAirInfo.levelLabelTh})` : ''}`}
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 border-l cursor-pointer transition-colors whitespace-nowrap ${
                 timeInfo.isNight ? 'border-slate-700/80' : 'border-slate-200/90'
-              } ${
-                weatherEnabled
-                  ? 'bg-blue-600 text-white hover:bg-blue-700'
-                  : timeInfo.isNight
-                    ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-              }`}
+              } ${airPanelOpen ? 'bg-blue-600 text-white' : 'hover:bg-blue-500/10'}`}
             >
-              {weatherEnabled ? '3D เปิด' : '3D ปิด'}
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-sm shrink-0 ${airUiMeta.dotColor}`}
+              />
+              <span className={`text-[10px] sm:text-[11px] font-medium ${airPanelOpen ? 'text-blue-100' : mutedText}`}>
+                PM
+              </span>
+              <span className="font-display text-[11px] sm:text-xs font-bold tabular-nums">
+                {effectivePm25 !== null
+                  ? Math.round(effectivePm25)
+                  : airLoading
+                    ? '…'
+                    : '--'}
+              </span>
             </button>
           </div>
 
@@ -966,218 +947,491 @@ export default function SchoolMapApp() {
             onClick={handleToggleTimePanel}
             aria-expanded={timePanelOpen}
             title={timePanelOpen ? 'ย่อช่องปรับเวลา' : 'เปิดช่องปรับเวลา'}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 shadow-lg cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+            className={`flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg cursor-pointer transition-colors whitespace-nowrap ${
+              timePanelOpen ? 'bg-blue-600 text-white border-blue-500' : panelSurface
+            }`}
           >
-            <div className="flex items-center gap-1.5">
-              {timeInfo.isNight ? (
-                <Moon className="w-4 h-4 text-amber-300 shrink-0" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-500 shrink-0" />
-              )}
-              <span className="font-display text-xs font-semibold">เวลา</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="font-display text-xs font-bold tabular-nums">
-                {timeInfo.clock}
-              </span>
-              {timePanelOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />
-              )}
-            </div>
+            {timeInfo.isNight ? (
+              <Moon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${timePanelOpen ? 'text-amber-200' : 'text-amber-300'}`} />
+            ) : (
+              <Sun className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${timePanelOpen ? 'text-amber-200' : 'text-amber-500'}`} />
+            )}
+            <span className="hidden sm:inline font-display text-xs font-semibold">เวลา</span>
+            <span className="font-display text-[11px] sm:text-xs font-bold tabular-nums">
+              <span className="sm:hidden">{timeInfo.clock.replace(' น.', '')}</span>
+              <span className="hidden sm:inline">{timeInfo.clock}</span>
+            </span>
           </button>
         </div>
 
-        {/* Expanded PM 2.5 Air Quality Card */}
-        {airPanelOpen && (
+        {/* Expanded Unified Weather / PM 2.5 Popover */}
+        {(weatherPanelOpen || airPanelOpen) && (
           <div
-            className={`w-[min(21rem,calc(100vw-1.5rem))] rounded-2xl border p-3.5 shadow-xl transition-colors ${panelSurface}`}
+            className={`w-[min(19.5rem,calc(100vw-1.5rem))] max-h-[72vh] overflow-y-auto campus-scroll rounded-2xl border p-3.5 shadow-2xl transition-colors ${solidPanelSurface}`}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Gauge className={`w-4 h-4 shrink-0 ${airUiMeta.textClass}`} />
-                  <span className="font-display text-xs font-bold truncate">
-                    คุณภาพอากาศ PM 2.5
-                  </span>
-                </div>
-                <p className={`text-[10px] mt-0.5 truncate ${mutedText}`}>
-                  {airData?.locationNameTh ?? 'อ.เมือง จ.สุโขทัย'} ·{' '}
-                  {airData?.observedAt ? airData.observedAt : 'กำลังอัปเดต'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadAirQuality()}
-                disabled={airLoading}
-                title="อัปเดตค่าฝุ่น PM 2.5 ล่าสุด"
-                className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
-                  timeInfo.isNight
-                    ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                    : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700'
-                } ${airLoading ? 'opacity-60' : ''}`}
+            {/* Tab Switcher + 3D Toggle + Close */}
+            <div className="flex items-center justify-between gap-1.5 pb-2.5 mb-2.5 border-b border-slate-200/70 dark:border-slate-800">
+              <div
+                className={`inline-flex items-center gap-1 p-0.5 rounded-lg ${
+                  timeInfo.isNight ? 'bg-slate-800' : 'bg-slate-100'
+                }`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${airLoading ? 'animate-spin' : ''}`} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWeatherPanelOpen(true);
+                    setAirPanelOpen(false);
+                  }}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                    weatherPanelOpen
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : timeInfo.isNight
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  สภาพอากาศ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAirPanelOpen(true);
+                    setWeatherPanelOpen(false);
+                  }}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                    airPanelOpen
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : timeInfo.isNight
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  ฝุ่น PM 2.5
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setWeatherEnabled((v) => !v)}
+                  aria-pressed={weatherEnabled}
+                  title="เปิด/ปิดเอฟเฟกต์ใน 3 มิติ"
+                  className={`px-2 py-1 rounded-lg text-[10px] font-display font-semibold cursor-pointer transition-colors ${
+                    weatherEnabled
+                      ? 'bg-blue-600 text-white hover:bg-blue-700'
+                      : timeInfo.isNight
+                        ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {weatherEnabled ? '3D: เปิด' : '3D: ปิด'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWeatherPanelOpen(false);
+                    setAirPanelOpen(false);
+                  }}
+                  aria-label="ปิดหน้าต่าง"
+                  className={`p-1 rounded-lg cursor-pointer transition-colors ${
+                    timeInfo.isNight ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            {effectivePm25 !== null && effectiveAirInfo ? (
-              <div className="mt-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-display text-2xl font-bold tabular-nums">
-                      {effectivePm25.toFixed(1)}
-                    </span>
-                    <span className={`text-xs ${mutedText}`}>µg/m³</span>
+            {airPanelOpen ? (
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Gauge className={`w-4 h-4 shrink-0 ${airUiMeta.textClass}`} />
+                      <span className="font-display text-xs font-bold truncate">
+                        คุณภาพอากาศ PM 2.5
+                      </span>
+                    </div>
+                    <p className={`text-[10px] mt-0.5 truncate ${mutedText}`}>
+                      {airData?.locationNameTh ?? 'อ.เมือง จ.สุโขทัย'}
+                      {airData?.observedAt ? ` · ${airData.observedAt}` : ''}
+                    </p>
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${airUiMeta.badgeClass}`}
+                  <button
+                    type="button"
+                    onClick={() => void loadAirQuality()}
+                    disabled={airLoading}
+                    title="อัปเดตค่าฝุ่น PM 2.5 ล่าสุด"
+                    className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
+                      timeInfo.isNight
+                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                        : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    } ${airLoading ? 'opacity-60' : ''}`}
                   >
-                    {effectiveAirInfo.levelLabelTh}
-                  </span>
+                    <RefreshCw className={`w-3.5 h-3.5 ${airLoading ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
 
-                {pm25Override !== null && airData && (
-                  <p className="mt-1 text-[10px] text-amber-500 font-medium">
-                    กำลังจำลองค่า PM 2.5 (ค่าจริงตอนนี้: {airData.pm25.toFixed(1)} µg/m³)
-                  </p>
+                {effectivePm25 !== null && effectiveAirInfo ? (
+                  <div className="mt-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="font-display text-2xl font-bold tabular-nums">
+                          {effectivePm25.toFixed(1)}
+                        </span>
+                        <span className={`text-xs ${mutedText}`}>µg/m³</span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${airUiMeta.badgeClass}`}
+                      >
+                        {effectiveAirInfo.levelLabelTh}
+                      </span>
+                    </div>
+
+                    {pm25Override !== null && airData && (
+                      <p className="mt-1 text-[10px] text-amber-500 font-medium">
+                        กำลังจำลองค่า PM 2.5 (ค่าจริง: {airData.pm25.toFixed(1)} µg/m³)
+                      </p>
+                    )}
+
+                    {/* Thailand PCD 5-tier PM2.5 Bar */}
+                    <div className="mt-2.5">
+                      <div className="relative h-2 rounded-sm overflow-hidden grid grid-cols-5 gap-0.5">
+                        <div className="bg-sky-500" title="0-15 ดีมาก" />
+                        <div className="bg-emerald-500" title="15.1-25 ดี" />
+                        <div className="bg-amber-400" title="25.1-37.5 ปานกลาง" />
+                        <div className="bg-orange-500" title="37.6-75 เริ่มมีผลกระทบ" />
+                        <div className="bg-rose-500" title=">75 มีผลกระทบ" />
+                      </div>
+                      <div className="relative h-2">
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            left: `${Math.min(97, Math.max(3, (effectivePm25 / 95) * 100))}%`,
+                          }}
+                          className="absolute top-0.5 -translate-x-1/2 w-2 h-2 rotate-45 bg-current border border-white/60"
+                        />
+                      </div>
+                      <div className={`flex justify-between text-[9px] tabular-nums ${mutedText}`}>
+                        <span>0</span>
+                        <span>15</span>
+                        <span>25</span>
+                        <span>37.5</span>
+                        <span>75+</span>
+                      </div>
+                    </div>
+
+                    {/* Secondary Air Quality Metrics */}
+                    <div
+                      className={`grid grid-cols-4 gap-1.5 mt-2 pt-2 border-t text-center ${
+                        timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                      }`}
+                    >
+                      <div>
+                        <div className={`text-[10px] ${mutedText}`}>TH AQI</div>
+                        <div className="font-display text-xs font-bold tabular-nums">
+                          {effectiveAirInfo.thAqi}
+                        </div>
+                      </div>
+                      <div>
+                        <div className={`text-[10px] ${mutedText}`}>US AQI</div>
+                        <div className="font-display text-xs font-bold tabular-nums">
+                          {airData?.usAqi ?? '-'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className={`text-[10px] ${mutedText}`}>PM 10</div>
+                        <div className="font-display text-xs font-bold tabular-nums">
+                          {airData?.pm10 !== null && airData?.pm10 !== undefined
+                            ? airData.pm10.toFixed(0)
+                            : '-'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className={`text-[10px] ${mutedText}`}>O₃</div>
+                        <div className="font-display text-xs font-bold tabular-nums">
+                          {airData?.ozone ?? '-'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 24-Hour Hourly Trend Bar Chart */}
+                    {airData && airData.hourlyPm25.length > 0 && (
+                      <div
+                        className={`mt-2 pt-2 border-t ${
+                          timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                        }`}
+                      >
+                        <div className={`flex items-center justify-between text-[10px] mb-1 ${mutedText}`}>
+                          <span>แนวโน้มรายชั่วโมงวันนี้ (µg/m³)</span>
+                          <span>00–23 น.</span>
+                        </div>
+                        <div className="flex items-end gap-0.5 h-9">
+                          {(() => {
+                            const maxVal = Math.max(
+                              40,
+                              ...airData.hourlyPm25.map((h) => h.pm25),
+                            );
+                            return airData.hourlyPm25.map((pt) => {
+                              const hMeta = getAirQualityUiMeta(classifyClientPm25(pt.pm25).level);
+                              const isCurrent = pt.hour.startsWith(currentBangkokHourPrefix);
+                              const pct = Math.max(12, Math.round((pt.pm25 / maxVal) * 100));
+                              return (
+                                <div
+                                  key={pt.hour}
+                                  title={`${pt.hour} น. : ${pt.pm25.toFixed(1)} µg/m³`}
+                                  style={{ height: `${pct}%` }}
+                                  className={`flex-1 rounded-t-xs transition-opacity ${hMeta.barColor} ${
+                                    isCurrent ? 'opacity-100 ring-1 ring-white' : 'opacity-65 hover:opacity-100'
+                                  }`}
+                                />
+                              );
+                            });
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Health Recommendation */}
+                    <div
+                      className={`mt-2 p-2 rounded-xl border text-[11px] leading-relaxed flex items-start gap-1.5 ${
+                        timeInfo.isNight
+                          ? 'bg-slate-800/70 border-slate-700/80 text-slate-200'
+                          : 'bg-slate-50 border-slate-200/80 text-slate-700'
+                      }`}
+                    >
+                      <ShieldAlert className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${airUiMeta.textClass}`} />
+                      <span>{effectiveAirInfo.healthAdviceTh}</span>
+                    </div>
+
+                    {/* Test / Preview PM 2.5 Haze in 3D */}
+                    <div className="mt-2">
+                      <div className={`text-[10px] font-medium mb-1 ${mutedText}`}>
+                        โหมดแสดงผล (จริง / จำลองหมอกฝุ่น 3D)
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { val: null, label: 'ค่าจริง' },
+                            { val: 12, label: 'ดีมาก 12' },
+                            { val: 55, label: 'เริ่มมีผล 55' },
+                            { val: 95, label: 'ฝุ่นสูง 95' },
+                          ] as Array<{ val: number | null; label: string }>
+                        ).map((opt) => {
+                          const active = pm25Override === opt.val;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => {
+                                setPm25Override(opt.val);
+                                if (opt.val !== null && !weatherEnabled) setWeatherEnabled(true);
+                              }}
+                              className={`py-1 px-1 rounded-lg text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-blue-600 text-white'
+                                  : timeInfo.isNight
+                                    ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={`mt-2.5 py-2 text-xs ${mutedText}`}>
+                    {airError ? (
+                      <div className="flex items-center justify-between gap-2 text-rose-500">
+                        <span>{airError}</span>
+                        <button
+                          type="button"
+                          onClick={() => void loadAirQuality()}
+                          className="underline cursor-pointer shrink-0"
+                        >
+                          ลองใหม่
+                        </button>
+                      </div>
+                    ) : (
+                      'กำลังโหลดข้อมูลคุณภาพอากาศ PM 2.5…'
+                    )}
+                  </div>
                 )}
 
-                {/* Thailand PCD 5-tier PM2.5 Bar */}
-                <div className="mt-2.5">
-                  <div className="relative h-2 rounded-sm overflow-hidden grid grid-cols-5 gap-0.5">
-                    <div className="bg-sky-500" title="0-15 ดีมาก" />
-                    <div className="bg-emerald-500" title="15.1-25 ดี" />
-                    <div className="bg-amber-400" title="25.1-37.5 ปานกลาง" />
-                    <div className="bg-orange-500" title="37.6-75 เริ่มมีผลกระทบ" />
-                    <div className="bg-rose-500" title=">75 มีผลกระทบ" />
+                <p className={`mt-2 text-[10px] ${mutedText}`}>
+                  {airData?.source ?? 'Open-Meteo CAMS · เกณฑ์กรมควบคุมมลพิษ'}
+                </p>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      {renderWeatherIcon(effectiveCondition, timeInfo.isNight, 'w-4 h-4 shrink-0')}
+                      <span className="font-display text-xs font-bold truncate">
+                        {weatherData?.stationNameTh ?? 'สถานีตรวจอากาศสุโขทัย'}
+                      </span>
+                    </div>
+                    <p className={`text-[10px] mt-0.5 truncate ${mutedText}`}>
+                      {weatherData?.source ?? 'กรมอุตุนิยมวิทยา / Open-Meteo'}
+                      {weatherData?.observedAt ? ` · ${weatherData.observedAt}` : ''}
+                    </p>
                   </div>
-                  <div className="relative h-2">
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        left: `${Math.min(97, Math.max(3, (effectivePm25 / 95) * 100))}%`,
-                      }}
-                      className="absolute top-0.5 -translate-x-1/2 w-2 h-2 rotate-45 bg-current border border-white/60"
-                    />
-                  </div>
-                  <div className={`flex justify-between text-[9px] tabular-nums ${mutedText}`}>
-                    <span>0</span>
-                    <span>15</span>
-                    <span>25</span>
-                    <span>37.5</span>
-                    <span>75+</span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadWeather()}
+                    disabled={weatherLoading}
+                    title="อัปเดตข้อมูลสภาพอากาศล่าสุด"
+                    className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
+                      timeInfo.isNight
+                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                        : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    } ${weatherLoading ? 'opacity-60' : ''}`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
 
-                {/* Secondary Air Quality Metrics */}
+                {weatherData ? (
+                  <div className="mt-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="font-display text-2xl font-bold tabular-nums">
+                          {weatherData.temperatureC.toFixed(1)}°C
+                        </span>
+                        {weatherData.minTempC !== null && weatherData.maxTempC !== null && (
+                          <span className={`text-[11px] tabular-nums ${mutedText}`}>
+                            ({Math.round(weatherData.minTempC)}°–{Math.round(weatherData.maxTempC)}°)
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-medium text-blue-500 text-right">
+                        {weatherData.descriptionTh}
+                      </span>
+                    </div>
+
+                    {weatherOverride !== null && (
+                      <p className="mt-1 text-[10px] text-amber-500 font-medium">
+                        กำลังจำลองใน 3D: {weatherMeta.labelTh} (ข้อมูลจริง: {weatherData.descriptionTh})
+                      </p>
+                    )}
+
+                    <div
+                      className={`grid grid-cols-3 gap-1.5 mt-2.5 pt-2.5 border-t text-[11px] ${
+                        timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1">
+                        <Droplets className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                        <span className="tabular-nums">
+                          {weatherData.humidityPct !== null ? `${weatherData.humidityPct}%` : '-'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <CloudRain className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                        <span className="tabular-nums">{weatherData.rainfallMm.toFixed(1)} มม.</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Wind className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span className="tabular-nums">
+                          {weatherData.windSpeedKmh !== null
+                            ? `${weatherData.windSpeedKmh} กม./ชม.`
+                            : '-'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={`mt-2.5 py-2 text-xs ${mutedText}`}>
+                    {weatherError ? (
+                      <div className="flex items-center justify-between gap-2 text-rose-500">
+                        <span>{weatherError}</span>
+                        <button
+                          type="button"
+                          onClick={() => void loadWeather()}
+                          className="underline cursor-pointer shrink-0"
+                        >
+                          ลองใหม่
+                        </button>
+                      </div>
+                    ) : (
+                      'กำลังโหลดข้อมูลสภาพอากาศจริง…'
+                    )}
+                  </div>
+                )}
+
+                {/* 3D Weather On/Off + Sound Controls */}
                 <div
-                  className={`grid grid-cols-4 gap-1.5 mt-2.5 pt-2.5 border-t text-center ${
+                  className={`mt-3 pt-2.5 border-t flex items-center gap-1.5 ${
                     timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
                   }`}
                 >
-                  <div>
-                    <div className={`text-[10px] ${mutedText}`}>TH AQI</div>
-                    <div className="font-display text-xs font-bold tabular-nums">
-                      {effectiveAirInfo.thAqi}
-                    </div>
-                  </div>
-                  <div>
-                    <div className={`text-[10px] ${mutedText}`}>US AQI</div>
-                    <div className="font-display text-xs font-bold tabular-nums">
-                      {airData?.usAqi ?? '-'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className={`text-[10px] ${mutedText}`}>PM 10</div>
-                    <div className="font-display text-xs font-bold tabular-nums">
-                      {airData?.pm10 !== null && airData?.pm10 !== undefined
-                        ? airData.pm10.toFixed(0)
-                        : '-'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className={`text-[10px] ${mutedText}`}>O₃</div>
-                    <div className="font-display text-xs font-bold tabular-nums">
-                      {airData?.ozone ?? '-'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 24-Hour Hourly Trend Bar Chart */}
-                {airData && airData.hourlyPm25.length > 0 && (
-                  <div
-                    className={`mt-2.5 pt-2.5 border-t ${
-                      timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
+                  <button
+                    type="button"
+                    onClick={() => setWeatherEnabled((v) => !v)}
+                    aria-pressed={weatherEnabled}
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      weatherEnabled
+                        ? 'bg-blue-600 text-white hover:bg-blue-700'
+                        : timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    <div className={`flex items-center justify-between text-[10px] mb-1.5 ${mutedText}`}>
-                      <span>แนวโน้มรายชั่วโมงวันนี้ (µg/m³)</span>
-                      <span>00:00 – 23:00</span>
-                    </div>
-                    <div className="flex items-end gap-0.5 h-10">
-                      {(() => {
-                        const maxVal = Math.max(
-                          40,
-                          ...airData.hourlyPm25.map((h) => h.pm25),
-                        );
-                        return airData.hourlyPm25.map((pt) => {
-                          const hMeta = getAirQualityUiMeta(classifyClientPm25(pt.pm25).level);
-                          const isCurrent = pt.hour.startsWith(currentBangkokHourPrefix);
-                          const pct = Math.max(12, Math.round((pt.pm25 / maxVal) * 100));
-                          return (
-                            <div
-                              key={pt.hour}
-                              title={`${pt.hour} น. : ${pt.pm25.toFixed(1)} µg/m³`}
-                              style={{ height: `${pct}%` }}
-                              className={`flex-1 rounded-t-xs transition-opacity ${hMeta.barColor} ${
-                                isCurrent ? 'opacity-100 ring-1 ring-white' : 'opacity-65 hover:opacity-100'
-                              }`}
-                            />
-                          );
-                        });
-                      })()}
-                    </div>
-                  </div>
-                )}
+                    <Cloud className="w-3.5 h-3.5 shrink-0" />
+                    <span>{weatherEnabled ? 'สภาพอากาศ 3D: เปิด' : 'สภาพอากาศ 3D: ปิด'}</span>
+                  </button>
 
-                {/* Health Recommendation */}
-                <div
-                  className={`mt-2.5 p-2 rounded-xl border text-[11px] leading-relaxed flex items-start gap-1.5 ${
-                    timeInfo.isNight
-                      ? 'bg-slate-800/70 border-slate-700/80 text-slate-200'
-                      : 'bg-slate-50 border-slate-200/80 text-slate-700'
-                  }`}
-                >
-                  <ShieldAlert className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${airUiMeta.textClass}`} />
-                  <span>{effectiveAirInfo.healthAdviceTh}</span>
+                  <button
+                    type="button"
+                    onClick={() => setWeatherAudioOn((v) => !v)}
+                    aria-pressed={weatherAudioOn}
+                    title="เปิด/ปิดเสียงฝนและฟ้าร้อง"
+                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                      weatherAudioOn
+                        ? 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700'
+                        : timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    {weatherAudioOn ? (
+                      <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>เสียง</span>
+                  </button>
                 </div>
 
-                {/* Test / Preview PM 2.5 Haze in 3D */}
+                {/* Live vs Manual 3D Weather Preview Presets */}
                 <div className="mt-2.5">
-                  <div className={`text-[10px] font-medium mb-1 ${mutedText}`}>
-                    โหมดแสดงผล (จริง / จำลองหมอกฝุ่น 3D)
+                  <div className={`text-[10px] font-medium mb-1.5 ${mutedText}`}>
+                    รูปแบบสภาพอากาศใน 3D
                   </div>
-                  <div className="grid grid-cols-4 gap-1">
+                  <div className="grid grid-cols-5 gap-1">
                     {(
                       [
-                        { val: null, label: 'ค่าจริง' },
-                        { val: 12, label: 'ดีมาก 12' },
-                        { val: 55, label: 'เริ่มมีผล 55' },
-                        { val: 95, label: 'ฝุ่นสูง 95' },
-                      ] as Array<{ val: number | null; label: string }>
-                    ).map((opt) => {
-                      const active = pm25Override === opt.val;
+                        { id: null, label: 'ค่าจริง' },
+                        { id: 'sunny', label: 'แดดจัด' },
+                        { id: 'partly-cloudy', label: 'มีเมฆ' },
+                        { id: 'rain', label: 'ฝนตก' },
+                        { id: 'thunderstorm', label: 'ฟ้าร้อง' },
+                      ] as Array<{ id: WeatherCondition | null; label: string }>
+                    ).map((mode) => {
+                      const active = weatherOverride === mode.id;
                       return (
                         <button
-                          key={opt.label}
+                          key={mode.label}
                           type="button"
                           onClick={() => {
-                            setPm25Override(opt.val);
-                            if (opt.val !== null && !weatherEnabled) setWeatherEnabled(true);
+                            setWeatherOverride(mode.id);
+                            if (!weatherEnabled) setWeatherEnabled(true);
                           }}
-                          className={`py-1 px-1 rounded-lg text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                          className={`py-1.5 px-1 rounded-lg text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
                             active
                               ? 'bg-blue-600 text-white'
                               : timeInfo.isNight
@@ -1185,228 +1439,21 @@ export default function SchoolMapApp() {
                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                           }`}
                         >
-                          {opt.label}
+                          {mode.label}
                         </button>
                       );
                     })}
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className={`mt-2.5 py-2 text-xs ${mutedText}`}>
-                {airError ? (
-                  <div className="flex items-center justify-between gap-2 text-rose-500">
-                    <span>{airError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void loadAirQuality()}
-                      className="underline cursor-pointer shrink-0"
-                    >
-                      ลองใหม่
-                    </button>
-                  </div>
-                ) : (
-                  'กำลังโหลดข้อมูลคุณภาพอากาศ PM 2.5 จริง…'
-                )}
-              </div>
             )}
-
-            <p className={`mt-2.5 text-[10px] ${mutedText}`}>
-              {airData?.source ?? 'Open-Meteo CAMS · เกณฑ์กรมควบคุมมลพิษ'}
-            </p>
-          </div>
-        )}
-
-        {/* Expanded TMD Weather Details & 3D Controls Popover */}
-        {weatherPanelOpen && (
-          <div
-            className={`w-[min(19.5rem,calc(100vw-1.5rem))] rounded-2xl border p-3.5 shadow-xl transition-colors ${panelSurface}`}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  {renderWeatherIcon(effectiveCondition, timeInfo.isNight, 'w-4 h-4 shrink-0')}
-                  <span className="font-display text-xs font-bold truncate">
-                    {weatherData?.stationNameTh ?? 'สถานีตรวจอากาศสุโขทัย'}
-                  </span>
-                </div>
-                <p className={`text-[10px] mt-0.5 truncate ${mutedText}`}>
-                  {weatherData?.source ?? 'กรมอุตุนิยมวิทยา (TMD)'}
-                  {weatherData?.observedAt ? ` · ${weatherData.observedAt}` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadWeather()}
-                disabled={weatherLoading}
-                title="อัปเดตข้อมูลสภาพอากาศล่าสุดจากกรมอุตุฯ"
-                className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
-                  timeInfo.isNight
-                    ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                    : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700'
-                } ${weatherLoading ? 'opacity-60' : ''}`}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            {weatherData ? (
-              <div className="mt-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-display text-2xl font-bold tabular-nums">
-                      {weatherData.temperatureC.toFixed(1)}°C
-                    </span>
-                    {weatherData.minTempC !== null && weatherData.maxTempC !== null && (
-                      <span className={`text-[11px] tabular-nums ${mutedText}`}>
-                        ({Math.round(weatherData.minTempC)}°–{Math.round(weatherData.maxTempC)}°)
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-xs font-medium text-blue-500 text-right">
-                    {weatherData.descriptionTh}
-                  </span>
-                </div>
-
-                {weatherOverride !== null && (
-                  <p className="mt-1 text-[10px] text-amber-500 font-medium">
-                    กำลังจำลองใน 3D: {weatherMeta.labelTh} (ข้อมูลจริง: {weatherData.descriptionTh})
-                  </p>
-                )}
-
-                <div
-                  className={`grid grid-cols-3 gap-1.5 mt-2.5 pt-2.5 border-t text-[11px] ${
-                    timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-1">
-                    <Droplets className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                    <span className="tabular-nums">
-                      {weatherData.humidityPct !== null ? `${weatherData.humidityPct}%` : '-'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <CloudRain className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                    <span className="tabular-nums">{weatherData.rainfallMm.toFixed(1)} มม.</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Wind className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <span className="tabular-nums">
-                      {weatherData.windSpeedKmh !== null
-                        ? `${weatherData.windSpeedKmh} กม./ชม.`
-                        : '-'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className={`mt-2.5 py-2 text-xs ${mutedText}`}>
-                {weatherError ? (
-                  <div className="flex items-center justify-between gap-2 text-rose-500">
-                    <span>{weatherError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void loadWeather()}
-                      className="underline cursor-pointer shrink-0"
-                    >
-                      ลองใหม่
-                    </button>
-                  </div>
-                ) : (
-                  'กำลังโหลดข้อมูลสภาพอากาศจริงจากกรมอุตุนิยมวิทยา…'
-                )}
-              </div>
-            )}
-
-            {/* 3D Weather On/Off + Sound Controls */}
-            <div
-              className={`mt-3 pt-2.5 border-t flex items-center gap-1.5 ${
-                timeInfo.isNight ? 'border-slate-800' : 'border-slate-100'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => setWeatherEnabled((v) => !v)}
-                aria-pressed={weatherEnabled}
-                className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                  weatherEnabled
-                    ? 'bg-blue-600 text-white hover:bg-blue-700'
-                    : timeInfo.isNight
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span>{weatherEnabled ? 'สภาพอากาศ 3D: เปิด' : 'สภาพอากาศ 3D: ปิด'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setWeatherAudioOn((v) => !v)}
-                aria-pressed={weatherAudioOn}
-                title="เปิด/ปิดเสียงฝนและฟ้าร้อง"
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                  weatherAudioOn
-                    ? 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700'
-                    : timeInfo.isNight
-                      ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                }`}
-              >
-                {weatherAudioOn ? (
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>เสียง</span>
-              </button>
-            </div>
-
-            {/* Live TMD vs Manual 3D Weather Preview Presets */}
-            <div className="mt-2.5">
-              <div className={`text-[10px] font-medium mb-1.5 ${mutedText}`}>
-                รูปแบบสภาพอากาศใน 3D
-              </div>
-              <div className="grid grid-cols-5 gap-1">
-                {(
-                  [
-                    { id: null, label: 'กรมอุตุฯ' },
-                    { id: 'sunny', label: 'แดดจัด' },
-                    { id: 'partly-cloudy', label: 'มีเมฆ' },
-                    { id: 'rain', label: 'ฝนตก' },
-                    { id: 'thunderstorm', label: 'ฟ้าร้อง' },
-                  ] as Array<{ id: WeatherCondition | null; label: string }>
-                ).map((mode) => {
-                  const active = weatherOverride === mode.id;
-                  return (
-                    <button
-                      key={mode.label}
-                      type="button"
-                      onClick={() => {
-                        setWeatherOverride(mode.id);
-                        if (!weatherEnabled) setWeatherEnabled(true);
-                      }}
-                      className={`py-1.5 px-1 rounded-lg text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-blue-600 text-white'
-                          : timeInfo.isNight
-                            ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         )}
 
         {/* Expanded Time Slider Card */}
         {timePanelOpen && (
           <div
-            className={`w-[min(16rem,calc(100vw-1.5rem))] rounded-2xl border p-3.5 shadow-xl transition-colors ${panelSurface}`}
+            className={`w-[min(16rem,calc(100vw-1.5rem))] rounded-2xl border p-3.5 shadow-2xl transition-colors ${solidPanelSurface}`}
           >
             <div className="flex items-center justify-between gap-2 mb-2.5">
               <div className="flex items-center gap-1.5">
@@ -1417,9 +1464,21 @@ export default function SchoolMapApp() {
                 )}
                 <span className="font-display text-xs font-semibold">เวลาในวิทยาลัย</span>
               </div>
-              <span className="font-display text-xs font-bold tabular-nums">
-                {timeInfo.clock} · {timeInfo.period}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-display text-xs font-bold tabular-nums">
+                  {timeInfo.clock} · {timeInfo.period}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTimePanelOpen(false)}
+                  aria-label="ปิดช่องปรับเวลา"
+                  className={`p-1 rounded-lg cursor-pointer transition-colors ${
+                    timeInfo.isNight ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Continuous Time Slider */}
@@ -1502,118 +1561,79 @@ export default function SchoolMapApp() {
           </div>
         )}
 
-        {/* Toggle Floating Labels + Compass Indicator */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => setShowLabels((v) => !v)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${panelSurface}`}
-          >
-            {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span className="sm:hidden">{showLabels ? 'ซ่อนป้าย' : 'แสดงป้าย'}</span>
-            <span className="hidden sm:inline">
-              {showLabels ? 'ซ่อนป้ายชื่ออาคาร' : 'แสดงป้ายชื่ออาคาร'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectBuilding(null)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
-            title={`มุมมองหันหน้าไปทิศ${compassInfo.labelTh} (${compassInfo.deg}°) · เข็มสีแดง (น.) ชี้ทิศเหนือจริง (-10° จากแกนแผนผังวิทยาลัย) · คลิกเพื่อกลับภาพรวม`}
-          >
-            <svg
-              viewBox="0 0 28 28"
-              className="w-5 h-5 shrink-0"
-              aria-hidden="true"
+        {/* Slim Secondary Tools (Hide Labels + Compass) — auto-collapsed when popover is open */}
+        {!anyRightPopoverOpen && (
+          <div className="flex items-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowLabels((v) => !v)}
+              title={showLabels ? 'ซ่อนป้ายชื่ออาคาร' : 'แสดงป้ายชื่ออาคาร'}
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${panelSurface}`}
             >
-              <circle
-                cx="14"
-                cy="14"
-                r="12"
-                fill="none"
-                stroke="currentColor"
-                strokeOpacity="0.22"
-                strokeWidth="1.2"
-              />
-              <line x1="14" y1="1.8" x2="14" y2="3.8" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
-              <line x1="14" y1="24.2" x2="14" y2="26.2" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
-              <line x1="1.8" y1="14" x2="3.8" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
-              <line x1="24.2" y1="14" x2="26.2" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
-              <g
-                style={{
-                  transform: `rotate(${-headingDeg}deg)`,
-                  transformOrigin: '14px 14px',
-                }}
-              >
-                <text
-                  x="14"
-                  y="6.1"
-                  textAnchor="middle"
-                  fontSize="5.6"
-                  fontWeight="800"
-                  fill="#dc2626"
-                >
-                  น.
-                </text>
-                <polygon points="14,7.2 17,14 11,14" fill="#ef4444" />
-                <polygon
-                  points="14,22.8 17,14 11,14"
-                  fill="currentColor"
-                  fillOpacity="0.3"
-                />
-                <circle cx="14" cy="14" r="1.4" fill="currentColor" />
-              </g>
-            </svg>
-            <span className="font-display font-bold text-blue-500">{compassInfo.abbr}</span>
-            <span className="sm:hidden">{compassInfo.shortTh}</span>
-            <span className="hidden sm:inline">{compassInfo.labelTh}</span>
-            <span className={`hidden sm:inline tabular-nums text-[11px] ${mutedText}`}>
-              {compassInfo.deg}°
-            </span>
-          </button>
-        </div>
+              {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span className="sm:hidden">{showLabels ? 'ซ่อนป้าย' : 'ป้าย'}</span>
+              <span className="hidden sm:inline">
+                {showLabels ? 'ซ่อนป้ายชื่ออาคาร' : 'แสดงป้ายชื่ออาคาร'}
+              </span>
+            </button>
 
-        {/* Live Active Viewers & Persistent Visit Counter */}
-        <button
-          type="button"
-          onClick={() => setShowTodayDetail((v) => !v)}
-          title="สถิติผู้เข้าชมแผนที่วิทยาลัย (คลิกเพื่อดูยอดวันนี้)"
-          className={`flex items-center gap-2 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
-        >
-          <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          <span className="tabular-nums">
-            กำลังชม{' '}
-            <strong className="font-display font-bold">
-              {visitorStats.activeViewers !== null
-                ? visitorStats.activeViewers.toLocaleString('th-TH')
-                : '…'}
-            </strong>{' '}
-            คน
-          </span>
-          <span aria-hidden="true" className={mutedText}>
-            ·
-          </span>
-          <span className="tabular-nums">
-            ทั้งหมด{' '}
-            <strong className="font-display font-bold text-blue-500">
-              {visitorStats.totalVisits !== null
-                ? visitorStats.totalVisits.toLocaleString('th-TH')
-                : '…'}
-            </strong>{' '}
-            ครั้ง
-          </span>
-          {showTodayDetail && visitorStats.todayVisits !== null && (
-            <>
-              <span aria-hidden="true" className={mutedText}>
-                ·
+            <button
+              type="button"
+              onClick={() => handleSelectBuilding(null)}
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${panelSurface}`}
+              title={`มุมมองหันหน้าไปทิศ${compassInfo.labelTh} (${compassInfo.deg}°) · เข็มสีแดง (น.) ชี้ทิศเหนือจริง (-10° จากแกนแผนผังวิทยาลัย) · คลิกเพื่อกลับภาพรวม`}
+            >
+              <svg
+                viewBox="0 0 28 28"
+                className="w-4 h-4 sm:w-5 sm:h-5 shrink-0"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="14"
+                  cy="14"
+                  r="12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.22"
+                  strokeWidth="1.2"
+                />
+                <line x1="14" y1="1.8" x2="14" y2="3.8" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+                <line x1="14" y1="24.2" x2="14" y2="26.2" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+                <line x1="1.8" y1="14" x2="3.8" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+                <line x1="24.2" y1="14" x2="26.2" y2="14" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1" />
+                <g
+                  style={{
+                    transform: `rotate(${-headingDeg}deg)`,
+                    transformOrigin: '14px 14px',
+                  }}
+                >
+                  <text
+                    x="14"
+                    y="6.1"
+                    textAnchor="middle"
+                    fontSize="5.6"
+                    fontWeight="800"
+                    fill="#dc2626"
+                  >
+                    น.
+                  </text>
+                  <polygon points="14,7.2 17,14 11,14" fill="#ef4444" />
+                  <polygon
+                    points="14,22.8 17,14 11,14"
+                    fill="currentColor"
+                    fillOpacity="0.3"
+                  />
+                  <circle cx="14" cy="14" r="1.4" fill="currentColor" />
+                </g>
+              </svg>
+              <span className="font-display font-bold text-blue-500">{compassInfo.abbr}</span>
+              <span className="hidden sm:inline">{compassInfo.labelTh}</span>
+              <span className={`hidden sm:inline tabular-nums text-[11px] ${mutedText}`}>
+                {compassInfo.deg}°
               </span>
-              <span className={`tabular-nums ${mutedText}`}>
-                วันนี้ {visitorStats.todayVisits.toLocaleString('th-TH')}
-              </span>
-            </>
-          )}
-        </button>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Selected Building Detail Card (Bottom Center) */}
@@ -2085,30 +2105,74 @@ export default function SchoolMapApp() {
         </div>
       )}
 
-      {/* Subtle Bottom-Right Controls Guide when no card overlaps */}
-      {!selectedBuilding && (
-        <div
-          className={`hidden sm:flex absolute bottom-4 right-4 z-10 items-center gap-2 px-3.5 py-2 rounded-xl border text-xs shadow-md ${panelSurface}`}
-        >
-          {walkMode ? (
-            <>
-              <span>W A S D / ลูกศร เดิน</span>
-              <span aria-hidden="true">·</span>
-              <span>Shift วิ่ง</span>
-              <span aria-hidden="true">·</span>
-              <span>ลากหน้าจอมองรอบตัว</span>
-            </>
-          ) : (
-            <>
-              <span>ลากซ้ายเพื่อหมุน 360°</span>
-              <span aria-hidden="true">·</span>
-              <span>เลื่อนล้อเพื่อซูม</span>
-              <span aria-hidden="true">·</span>
-              <span>ลากขวาเพื่อเลื่อนมุมมอง</span>
-              <span aria-hidden="true">·</span>
-              <span>คลิกป้ายชื่ออาคารเพื่อซูมเข้าดู</span>
-            </>
+      {/* Compact Bottom-Right Visitor Counter & Controls Guide */}
+      {!contextLost && !selectedBuilding && (
+        <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-10 flex flex-col items-end gap-1.5">
+          {!walkMode && (
+            <button
+              type="button"
+              onClick={() => setShowTodayDetail((v) => !v)}
+              title="สถิติผู้เข้าชมแผนที่วิทยาลัย (คลิกเพื่อดูยอดวันนี้)"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border shadow-sm text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap opacity-90 hover:opacity-100 ${panelSurface}`}
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span className="tabular-nums">
+                <span className="hidden sm:inline">กำลังชม </span>
+                <strong className="font-display font-bold">
+                  {visitorStats.activeViewers !== null
+                    ? visitorStats.activeViewers.toLocaleString('th-TH')
+                    : '…'}
+                </strong>
+                <span className="hidden sm:inline"> คน</span>
+              </span>
+              <span aria-hidden="true" className={mutedText}>
+                ·
+              </span>
+              <span className="tabular-nums">
+                <span className="hidden sm:inline">ทั้งหมด </span>
+                <strong className="font-display font-bold text-blue-500">
+                  {visitorStats.totalVisits !== null
+                    ? visitorStats.totalVisits.toLocaleString('th-TH')
+                    : '…'}
+                </strong>
+                <span className="hidden sm:inline"> ครั้ง</span>
+              </span>
+              {showTodayDetail && visitorStats.todayVisits !== null && (
+                <>
+                  <span aria-hidden="true" className={mutedText}>
+                    ·
+                  </span>
+                  <span className={`tabular-nums ${mutedText}`}>
+                    วันนี้ {visitorStats.todayVisits.toLocaleString('th-TH')}
+                  </span>
+                </>
+              )}
+            </button>
           )}
+
+          <div
+            className={`hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs shadow-md ${panelSurface}`}
+          >
+            {walkMode ? (
+              <>
+                <span>W A S D / ลูกศร เดิน</span>
+                <span aria-hidden="true">·</span>
+                <span>Shift วิ่ง</span>
+                <span aria-hidden="true">·</span>
+                <span>ลากหน้าจอมองรอบตัว</span>
+              </>
+            ) : (
+              <>
+                <span>ลากซ้ายเพื่อหมุน 360°</span>
+                <span aria-hidden="true">·</span>
+                <span>เลื่อนล้อเพื่อซูม</span>
+                <span aria-hidden="true">·</span>
+                <span>ลากขวาเพื่อเลื่อนมุมมอง</span>
+                <span aria-hidden="true">·</span>
+                <span>คลิกป้ายชื่ออาคารเพื่อซูมเข้าดู</span>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

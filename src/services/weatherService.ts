@@ -18,14 +18,95 @@ export interface SukhothaiWeatherData {
   fetchedAt: string;
 }
 
-export async function fetchSukhothaiWeather(): Promise<SukhothaiWeatherData> {
-  const res = await fetch('/api/weather', {
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) {
-    throw new Error(`Weather API error: ${res.status}`);
+function classifyWmoWeatherCode(
+  code: number,
+  rainMm: number,
+): { condition: WeatherCondition; descriptionTh: string } {
+  if (code >= 95) {
+    return { condition: 'thunderstorm', descriptionTh: 'ฝนฟ้าคะนอง' };
   }
-  return (await res.json()) as SukhothaiWeatherData;
+  if (
+    (code >= 51 && code <= 67) ||
+    (code >= 80 && code <= 82) ||
+    rainMm > 0.2
+  ) {
+    return {
+      condition: 'rain',
+      descriptionTh: rainMm >= 5 ? 'ฝนตกหนัก' : 'มีฝนตกเล็กน้อย',
+    };
+  }
+  if (code === 2 || code === 3 || code === 45 || code === 48) {
+    return {
+      condition: 'partly-cloudy',
+      descriptionTh: code === 3 ? 'มีเมฆมาก' : 'มีเมฆบางส่วน',
+    };
+  }
+  return { condition: 'sunny', descriptionTh: 'ท้องฟ้าแจ่มใส แดดจัด' };
+}
+
+async function fetchOpenMeteoWeatherFallback(): Promise<SukhothaiWeatherData> {
+  const url =
+    'https://api.open-meteo.com/v1/forecast' +
+    '?latitude=17.0055&longitude=99.8265' +
+    '&current=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code,wind_speed_10m' +
+    '&daily=temperature_2m_max,temperature_2m_min' +
+    '&timezone=Asia%2FBangkok&forecast_days=1';
+
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) {
+    throw new Error(`Open-Meteo weather error: ${res.status}`);
+  }
+  const raw = await res.json();
+  const cur = raw?.current ?? {};
+  const temp = Number(cur.temperature_2m);
+  if (!Number.isFinite(temp)) {
+    throw new Error('Invalid weather response');
+  }
+
+  const rainMm = Number(cur.rain ?? cur.precipitation ?? 0) || 0;
+  const wmoCode = Number(cur.weather_code ?? 1) || 0;
+  const { condition, descriptionTh } = classifyWmoWeatherCode(wmoCode, rainMm);
+  const maxRaw = raw?.daily?.temperature_2m_max?.[0];
+  const minRaw = raw?.daily?.temperature_2m_min?.[0];
+  const humRaw = cur.relative_humidity_2m;
+  const windRaw = cur.wind_speed_10m;
+
+  return {
+    source: 'Open-Meteo · สุโขทัย',
+    stationNameTh: 'อ.เมือง จ.สุโขทัย',
+    stationNumber: '48372',
+    observedAt: String(cur.time ?? '').replace('T', ' '),
+    temperatureC: Math.round(temp * 10) / 10,
+    maxTempC: Number.isFinite(Number(maxRaw)) ? Math.round(Number(maxRaw) * 10) / 10 : null,
+    minTempC: Number.isFinite(Number(minRaw)) ? Math.round(Number(minRaw) * 10) / 10 : null,
+    humidityPct: Number.isFinite(Number(humRaw)) ? Math.round(Number(humRaw)) : null,
+    rainfallMm: Math.round(rainMm * 10) / 10,
+    rainfall24hMm: Math.round(rainMm * 10) / 10,
+    windSpeedKmh: Number.isFinite(Number(windRaw)) ? Math.round(Number(windRaw) * 10) / 10 : null,
+    percentRainCover: null,
+    descriptionTh,
+    condition,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchSukhothaiWeather(): Promise<SukhothaiWeatherData> {
+  // Try server-side TMD proxy first; fall back seamlessly to CORS-enabled Open-Meteo on static hosts
+  try {
+    const res = await fetch('/api/weather', {
+      headers: { Accept: 'application/json' },
+    });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as Partial<SukhothaiWeatherData>;
+      if (typeof data?.temperatureC === 'number' && typeof data?.condition === 'string') {
+        return data as SukhothaiWeatherData;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return await fetchOpenMeteoWeatherFallback();
 }
 
 export function getWeatherThaiMeta(condition: WeatherCondition): {
