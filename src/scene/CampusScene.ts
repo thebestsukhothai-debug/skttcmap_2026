@@ -19,8 +19,10 @@ import {
   StudentCharacterRig,
   StudentGender,
 } from './studentCharacter';
+import type { WeatherCondition } from '../services/weatherService';
 
 export type { StudentGender } from './studentCharacter';
+export type { WeatherCondition } from '../services/weatherService';
 
 export interface ProjectedLabel {
   id: string;
@@ -36,6 +38,7 @@ export interface CampusSceneCallbacks {
   onUpdateLabels: (labels: ProjectedLabel[]) => void;
   onCompassChange?: (headingDeg: number) => void;
   onContextLost?: (lost: boolean) => void;
+  onThunderFlash?: () => void;
 }
 
 interface HighwayCar {
@@ -111,6 +114,16 @@ const _hemiSkyCurrent = new THREE.Color();
 const _hemiGroundDay = new THREE.Color('#4d7c0f');
 const _hemiGroundNight = new THREE.Color('#0f172a');
 const _hemiGroundCurrent = new THREE.Color();
+const _weatherDummy = new THREE.Object3D();
+const _skyColorOvercast = new THREE.Color('#64748b');
+const _skyColorStorm = new THREE.Color('#334155');
+const _skyColorStormNight = new THREE.Color('#060c1a');
+const _skyColorFlash = new THREE.Color('#dbeafe');
+const _cloudColorWhite = new THREE.Color('#ffffff');
+const _cloudColorRain = new THREE.Color('#94a3b8');
+const _cloudColorStorm = new THREE.Color('#475569');
+const _sunColorBright = new THREE.Color('#fff5cc');
+const _skyColorHaze = new THREE.Color('#cfc0aa');
 
 export class CampusScene {
   private container: HTMLElement;
@@ -133,7 +146,34 @@ export class CampusScene {
   private starsPoints!: THREE.Points;
   private starMat!: THREE.PointsMaterial;
   private moonMesh!: THREE.Mesh;
+  private sunDiscMesh!: THREE.Mesh;
+  private sunDiscMat!: THREE.MeshBasicMaterial;
   private cloudsGroup!: THREE.Group;
+  private cloudMat!: THREE.MeshStandardMaterial;
+  private cloudItems: Array<{ group: THREE.Group; speed: number; baseY: number }> = [];
+  private campusPadMat!: THREE.MeshStandardMaterial;
+  private roadMat!: THREE.MeshStandardMaterial;
+
+  // 3D Weather System (Rain, Lightning/Thunder, Sunshine, Clouds)
+  private weatherEnabled = true;
+  private weatherCondition: WeatherCondition = 'sunny';
+  private weatherRainFactor = 0;
+  private weatherStormFactor = 0;
+  private weatherCloudFactor = 0.25;
+  private weatherSunFactor = 0;
+  private weatherHazeFactor = 0;
+  private targetPm25Haze = 0;
+  private lightningLight!: THREE.DirectionalLight;
+  private lightningBolts: THREE.Line[] = [];
+  private lightningTimer = 3.2;
+  private lightningFlash = 0;
+  private activeBoltIdx = -1;
+  private rainInst!: THREE.InstancedMesh;
+  private rainMat!: THREE.MeshBasicMaterial;
+  private rainData!: Float32Array;
+  private splashInst!: THREE.InstancedMesh;
+  private splashMat!: THREE.MeshBasicMaterial;
+  private splashData!: Float32Array;
 
   private builtAssets!: BuiltCampusAssets;
   private cars: HighwayCar[] = [];
@@ -373,40 +413,164 @@ export class CampusScene {
     this.moonMesh.position.set(-140, 160, -180);
     this.scene.add(this.moonMesh);
 
-    // Cute low-poly daytime clouds
+    // Daytime glowing sun disc matching sun trajectory
+    this.sunDiscMat = this.track(
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.85 }),
+    );
+    this.sunDiscMesh = new THREE.Mesh(this.track(new THREE.IcosahedronGeometry(11, 2)), this.sunDiscMat);
+    this.sunDiscMesh.position.set(160, 180, 90);
+    this.scene.add(this.sunDiscMesh);
+
+    // Drifting low-poly clouds (reacts to sunny / cloudy / rain / thunderstorm)
     this.cloudsGroup = new THREE.Group();
-    const cloudMat = this.track(
+    this.cloudMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.9,
+        roughness: 0.92,
         flatShading: true,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.9,
       }),
     );
-    const puffGeo = this.track(new THREE.DodecahedronGeometry(6, 0));
-    const cloudSpecs: Array<[number, number, number, number]> = [
-      [-85, 88, -110, 1.1],
-      [65, 95, -90, 1.3],
-      [-55, 92, 45, 0.95],
-      [95, 85, 70, 1.15],
-      [10, 102, -30, 1.0],
+    const puffGeo = this.track(new THREE.DodecahedronGeometry(6.5, 0));
+    const cloudSpecs: Array<[number, number, number, number, number]> = [
+      [-115, 84, -120, 1.25, 2.4],
+      [-45, 92, -75, 1.35, 1.9],
+      [45, 88, -105, 1.45, 2.2],
+      [115, 85, -35, 1.3, 1.7],
+      [-75, 90, 25, 1.15, 2.6],
+      [15, 96, 15, 1.4, 2.0],
+      [95, 84, 75, 1.25, 2.3],
+      [-25, 86, 95, 1.3, 1.8],
+      [-145, 89, 70, 1.2, 2.1],
     ];
-    cloudSpecs.forEach(([cx, cy, cz, sc]) => {
+    cloudSpecs.forEach(([cx, cy, cz, sc, speed]) => {
       const c = new THREE.Group();
-      const p1 = new THREE.Mesh(puffGeo, cloudMat);
-      const p2 = new THREE.Mesh(puffGeo, cloudMat);
-      p2.position.set(6, -1.2, 1);
-      p2.scale.setScalar(0.75);
-      const p3 = new THREE.Mesh(puffGeo, cloudMat);
-      p3.position.set(-6, -1.5, -1);
-      p3.scale.setScalar(0.7);
-      c.add(p1, p2, p3);
+      const p1 = new THREE.Mesh(puffGeo, this.cloudMat);
+      const p2 = new THREE.Mesh(puffGeo, this.cloudMat);
+      p2.position.set(6.5, -1.2, 1.2);
+      p2.scale.setScalar(0.82);
+      const p3 = new THREE.Mesh(puffGeo, this.cloudMat);
+      p3.position.set(-6.5, -1.4, -1.2);
+      p3.scale.setScalar(0.76);
+      const p4 = new THREE.Mesh(puffGeo, this.cloudMat);
+      p4.position.set(0.5, 2.1, 0.5);
+      p4.scale.setScalar(0.68);
+      c.add(p1, p2, p3, p4);
       c.position.set(cx, cy, cz);
       c.scale.setScalar(sc);
       this.cloudsGroup.add(c);
+      this.cloudItems.push({ group: c, speed, baseY: cy });
     });
     this.scene.add(this.cloudsGroup);
+
+    // Thunderstorm Lightning Light & 3D Forked Lightning Bolts
+    this.lightningLight = new THREE.DirectionalLight('#e0f2fe', 0);
+    this.lightningLight.position.set(-40, 130, -35);
+    this.scene.add(this.lightningLight);
+
+    const boltConfigs: Array<[number, number, number]> = [
+      [-65, -75, 0.15],
+      [75, -55, -0.25],
+      [15, -125, 0.08],
+    ];
+    boltConfigs.forEach(([bx, bz, rotY]) => {
+      const pts: number[] = [];
+      let curX = 0;
+      let curZ = 0;
+      const topY = 92;
+      const botY = 14;
+      const segs = 9;
+      for (let s = 0; s < segs; s++) {
+        const y0 = THREE.MathUtils.lerp(topY, botY, s / segs);
+        const y1 = THREE.MathUtils.lerp(topY, botY, (s + 1) / segs);
+        const nextX = curX + (Math.sin(s * 7.3 + bx) * 5.2);
+        const nextZ = curZ + (Math.cos(s * 5.1 + bz) * 3.8);
+        pts.push(curX, y0, curZ, nextX, y1, nextZ);
+        if (s === 2 || s === 5) {
+          pts.push(
+            nextX,
+            y1,
+            nextZ,
+            nextX + (s === 2 ? 9 : -8),
+            y1 - 12,
+            nextZ + 4,
+          );
+        }
+        curX = nextX;
+        curZ = nextZ;
+      }
+      const boltGeo = this.track(new THREE.BufferGeometry());
+      boltGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const boltMat = this.track(
+        new THREE.LineBasicMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0,
+        }),
+      );
+      const boltLine = new THREE.Line(boltGeo, boltMat);
+      boltLine.position.set(bx, 0, bz);
+      boltLine.rotation.y = rotY;
+      boltLine.visible = false;
+      this.scene.add(boltLine);
+      this.lightningBolts.push(boltLine);
+    });
+
+    // Instanced Falling 3D Rain Streaks (1000 drops around camera target)
+    const rainCount = 1000;
+    const rainGeo = this.track(new THREE.BoxGeometry(0.06, 1.55, 0.06));
+    this.rainMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    this.rainInst = new THREE.InstancedMesh(rainGeo, this.rainMat, rainCount);
+    this.rainInst.frustumCulled = false;
+    this.rainInst.visible = false;
+    this.rainData = new Float32Array(rainCount * 4);
+    for (let i = 0; i < rainCount; i++) {
+      this.rainData[i * 4] = (Math.random() - 0.5) * 180;
+      this.rainData[i * 4 + 1] = Math.random() * 64;
+      this.rainData[i * 4 + 2] = (Math.random() - 0.5) * 180;
+      this.rainData[i * 4 + 3] = 34 + Math.random() * 14;
+      _weatherDummy.position.set(
+        this.rainData[i * 4],
+        this.rainData[i * 4 + 1],
+        this.rainData[i * 4 + 2],
+      );
+      _weatherDummy.updateMatrix();
+      this.rainInst.setMatrixAt(i, _weatherDummy.matrix);
+    }
+    this.rainInst.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.rainInst);
+
+    // Ground Rain Splash Rings (64 rings across campus)
+    const splashCount = 64;
+    const splashGeo = this.track(new THREE.RingGeometry(0.18, 0.34, 10));
+    splashGeo.rotateX(-Math.PI / 2);
+    this.splashMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    this.splashInst = new THREE.InstancedMesh(splashGeo, this.splashMat, splashCount);
+    this.splashInst.frustumCulled = false;
+    this.splashInst.visible = false;
+    this.splashData = new Float32Array(splashCount * 4);
+    for (let i = 0; i < splashCount; i++) {
+      this.splashData[i * 4] = (Math.random() - 0.5) * 130;
+      this.splashData[i * 4 + 1] = (Math.random() - 0.5) * 210;
+      this.splashData[i * 4 + 2] = Math.random();
+      this.splashData[i * 4 + 3] = 1.8 + Math.random() * 1.4;
+    }
+    this.scene.add(this.splashInst);
   }
 
   private buildTerrainAndRoads() {
@@ -510,16 +674,17 @@ export class CampusScene {
     });
 
     // Main Campus paved courtyard base (widened East to X=+74 to accommodate East houses, Moto Parking & FIXit Car Care)
+    this.campusPadMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 }));
     const campusPad = new THREE.Mesh(
       this.track(new THREE.BoxGeometry(144, 0.2, 244)),
-      this.track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 })),
+      this.campusPadMat,
     );
     campusPad.position.set(2.0, -0.05, -8);
     campusPad.receiveShadow = true;
     this.scene.add(campusPad);
 
     // Road material
-    const roadMat = this.track(
+    this.roadMat = this.track(
       new THREE.MeshStandardMaterial({
         color: 0x64748b,
         roughness: 0.85,
@@ -530,7 +695,7 @@ export class CampusScene {
 
     const addRoad = (x: number, z: number, w: number, d: number) => {
       this.roadRects.push({ x, z, w, d });
-      const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(w, d)), roadMat);
+      const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(w, d)), this.roadMat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(x, 0.08, z);
       mesh.receiveShadow = true;
@@ -548,7 +713,7 @@ export class CampusScene {
     // East-West Cross Roads
     addRoad(-28, 72, 52, 4.5); // Between Q and L
     addRoad(31, 80, 58, 4.5); // Between Front Pond and M
-    addRoad(31, 61, 58, 4.5); // Between M and Football Field R
+    addRoad(31, 59.0, 58, 4.5); // Between M Rear Carport and Football Field R
     addRoad(-28, 20, 52, 4.5); // Between K/N and J/S
     addRoad(-28, -13, 52, 4.5); // Between I/S and H/Supply
     addRoad(0, -45.5, 118, 4.6); // Main E-W Cross Road south of Lagoon & Shrine
@@ -596,7 +761,7 @@ export class CampusScene {
     pushDashedLine(-48.5, -121.8, 56.5, -121.8, 0.2, 2.8, 2.2); // Long rear road behind Building F
     pushDashedLine(-48.5, 72, -5.5, 72, 0.18, 2.4, 2.0); // Q - L road
     pushDashedLine(2.5, 80, 56.5, 80, 0.18, 2.4, 2.0); // Front Pond - M road
-    pushDashedLine(2.5, 61, 56.5, 61, 0.18, 2.4, 2.0); // M - Football R road
+    pushDashedLine(2.5, 59.0, 56.5, 59.0, 0.18, 2.4, 2.0); // M Rear Carport - Football R road
     pushDashedLine(-48.5, 20, -5.5, 20, 0.18, 2.4, 2.0); // K/N - J/S road
     pushDashedLine(-48.5, -13, -5.5, -13, 0.18, 2.4, 2.0); // I/S - H/Supply road
 
@@ -1639,6 +1804,9 @@ export class CampusScene {
         } else if (b.id === 'F') {
           tx = 1;
           tz = -101.6;
+        } else if (b.id === 'M_REAR_CARPORT') {
+          tx = 34;
+          tz = 59.0;
         } else if (b.id === 'Q' || b.id === 'R' || b.id === 'T' || b.id === 'S' || b.id === 'O') {
           tx = b.position[0];
           tz = b.position[2] + Math.min(8, b.size[2] * 0.3);
@@ -1671,6 +1839,26 @@ export class CampusScene {
 
   public setTimeOfDay(hours: number) {
     this.targetTimeOfDay = THREE.MathUtils.clamp(hours, 0, 24);
+  }
+
+  public setWeather(condition: WeatherCondition, enabled: boolean) {
+    this.weatherCondition = condition;
+    this.weatherEnabled = enabled;
+    if (!enabled || condition !== 'thunderstorm') {
+      this.lightningFlash = 0;
+      if (this.lightningLight) this.lightningLight.intensity = 0;
+      this.lightningBolts.forEach((b) => {
+        b.visible = false;
+      });
+    } else {
+      // Trigger an introductory flash soon after switching to thunderstorm
+      this.lightningTimer = Math.min(this.lightningTimer, 0.65);
+    }
+  }
+
+  public setAirQualityPm25(pm25: number) {
+    // Clean air <= 25 µg/m³ has zero haze; 25..110 µg/m³ smoothly adds atmospheric dust haze
+    this.targetPm25Haze = THREE.MathUtils.clamp((pm25 - 25) / 85, 0, 1);
   }
 
   public setEastGateOpen(open: boolean) {
@@ -1758,39 +1946,103 @@ export class CampusScene {
     const sunY = Math.max(25, Math.sin(sunAngle) * sunDist);
     const sunZ = 75;
     this.sunLight.position.set(sunX, sunY, sunZ);
+    if (this.sunDiscMesh) {
+      this.sunDiscMesh.position.set(sunX * 1.85, Math.max(18, Math.sin(sunAngle) * 260), sunZ * 1.4 - 90);
+      this.sunDiscMat.opacity =
+        (1 - nightFactor) * (1 - this.weatherRainFactor * 0.95) * (0.45 + this.weatherSunFactor * 0.55);
+      this.sunDiscMesh.visible = this.sunDiscMat.opacity > 0.03;
+    }
 
-    // Sky & Fog color interpolation
+    // Sky & Fog color interpolation (blended with overcast / rain / storm / lightning flash)
     _skyColorCurrent.copy(_skyColorDay).lerp(_skyColorSunset, sunsetFactor).lerp(_skyColorNight, nightFactor);
+    if (this.weatherRainFactor > 0.01) {
+      const overcastTarget =
+        nightFactor > 0.55
+          ? _skyColorStormNight
+          : this.weatherStormFactor > 0.35
+            ? _skyColorStorm
+            : _skyColorOvercast;
+      _skyColorCurrent.lerp(overcastTarget, this.weatherRainFactor * 0.78);
+    } else if (this.weatherCloudFactor > 0.5) {
+      _skyColorCurrent.lerp(_skyColorOvercast, (this.weatherCloudFactor - 0.5) * 0.25 * (1 - nightFactor));
+    }
+    if (this.weatherHazeFactor > 0.01 && this.weatherRainFactor < 0.5) {
+      _skyColorCurrent.lerp(_skyColorHaze, this.weatherHazeFactor * 0.42 * (1 - nightFactor * 0.6));
+    }
+    if (this.lightningFlash > 0.01) {
+      _skyColorCurrent.lerp(_skyColorFlash, Math.min(0.65, this.lightningFlash * 0.65));
+    }
+
     (this.scene.background as THREE.Color).copy(_skyColorCurrent);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(_skyColorCurrent);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.00108, 0.00185, nightFactor);
+      const baseFog = THREE.MathUtils.lerp(0.00108, 0.00185, nightFactor);
+      const rainFogBoost = this.weatherRainFactor * 0.0022 + this.weatherStormFactor * 0.0011;
+      const hazeFogBoost = this.weatherHazeFactor * 0.00165 * (1 - this.weatherRainFactor * 0.6);
+      const sunnyClear = this.weatherSunFactor * 0.00022;
+      this.scene.fog.density = Math.max(0.00075, baseFog + rainFogBoost + hazeFogBoost - sunnyClear);
     }
 
     // Light colors & intensities
     _sunColorCurrent.copy(_sunColorDay).lerp(_sunColorSunset, sunsetFactor).lerp(_sunColorNight, nightFactor);
+    if (this.weatherSunFactor > 0.05 && nightFactor < 0.5) {
+      _sunColorCurrent.lerp(_sunColorBright, this.weatherSunFactor * 0.45);
+    }
     this.sunLight.color.copy(_sunColorCurrent);
-    this.sunLight.intensity = THREE.MathUtils.lerp(1.9, 0.35, nightFactor);
+    const baseSunIntensity = THREE.MathUtils.lerp(1.9, 0.35, nightFactor);
+    const rainDim = 1 - this.weatherRainFactor * 0.56 - this.weatherStormFactor * 0.14;
+    const sunBoost = 1 + this.weatherSunFactor * 0.24 * (1 - nightFactor);
+    this.sunLight.intensity = baseSunIntensity * rainDim * sunBoost;
 
     _hemiSkyCurrent.copy(_hemiSkyDay).lerp(_hemiSkyNight, nightFactor);
+    if (this.weatherRainFactor > 0.01) {
+      _hemiSkyCurrent.lerp(_skyColorOvercast, this.weatherRainFactor * 0.55);
+    }
     _hemiGroundCurrent.copy(_hemiGroundDay).lerp(_hemiGroundNight, nightFactor);
     this.hemiLight.color.copy(_hemiSkyCurrent);
     this.hemiLight.groundColor.copy(_hemiGroundCurrent);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.28, nightFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.28, nightFactor) * (1 - this.weatherRainFactor * 0.2);
     this.fillLight.intensity = THREE.MathUtils.lerp(0.45, 0.2, nightFactor);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.68, 0.2, nightFactor);
+    this.scene.environmentIntensity =
+      THREE.MathUtils.lerp(0.68, 0.2, nightFactor) * (1 - this.weatherRainFactor * 0.25) +
+      this.lightningFlash * 0.35;
 
-    // Stars & Moon
-    this.starMat.opacity = THREE.MathUtils.clamp((nightFactor - 0.3) * 1.4, 0, 1);
-    (this.moonMesh.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(
-      (nightFactor - 0.25) * 1.3,
-      0,
-      1,
+    // Wet road / courtyard pavement specular response during rain
+    if (this.roadMat) {
+      this.roadMat.roughness = THREE.MathUtils.lerp(0.85, 0.24, this.weatherRainFactor);
+      this.roadMat.metalness = THREE.MathUtils.lerp(0.0, 0.28, this.weatherRainFactor);
+    }
+    if (this.campusPadMat) {
+      this.campusPadMat.roughness = THREE.MathUtils.lerp(0.9, 0.42, this.weatherRainFactor);
+      this.campusPadMat.metalness = THREE.MathUtils.lerp(0.0, 0.14, this.weatherRainFactor);
+    }
+
+    // Stars, Moon & Weather Clouds
+    const starVis = (1 - this.weatherRainFactor * 0.95) * THREE.MathUtils.clamp((nightFactor - 0.3) * 1.4, 0, 1);
+    this.starMat.opacity = starVis;
+    (this.moonMesh.material as THREE.MeshBasicMaterial).opacity =
+      (1 - this.weatherRainFactor * 0.9) * THREE.MathUtils.clamp((nightFactor - 0.25) * 1.3, 0, 1);
+
+    if (this.cloudMat) {
+      this.cloudMat.color
+        .copy(_cloudColorWhite)
+        .lerp(_cloudColorRain, this.weatherRainFactor * 0.85)
+        .lerp(_cloudColorStorm, this.weatherStormFactor * 0.85);
+      if (this.lightningFlash > 0.05) {
+        this.cloudMat.color.lerp(_skyColorFlash, this.lightningFlash * 0.55);
+      }
+      const cloudDayOpacity = THREE.MathUtils.clamp(0.18 + this.weatherCloudFactor * 0.8, 0.15, 0.97);
+      const cloudNightVis = Math.max(1 - nightFactor * 0.88, this.weatherRainFactor * 0.85);
+      this.cloudMat.opacity = cloudDayOpacity * cloudNightVis;
+      this.cloudsGroup.visible = this.cloudMat.opacity > 0.04;
+    }
+
+    // Building Windows, Street Lamps, Entrance Sign & PointLights glow at night (or in dark storms!)
+    const stormDarkness = this.weatherStormFactor * 0.5 + this.weatherRainFactor * 0.2;
+    const lampGlow = Math.max(
+      THREE.MathUtils.smoothstep(nightFactor, 0.25, 0.75),
+      stormDarkness * 0.85,
     );
-    this.cloudsGroup.visible = nightFactor < 0.85;
-
-    // Building Windows, Street Lamps, Entrance Sign & PointLights glow at night!
-    const lampGlow = THREE.MathUtils.smoothstep(nightFactor, 0.25, 0.75);
 
     this.builtAssets.windowMaterials.forEach((mat) => {
       mat.emissiveIntensity = lampGlow * 1.35;
@@ -2001,7 +2253,8 @@ export class CampusScene {
     const delta = Math.min(this.clock.getDelta(), 0.1);
     const elapsed = this.clock.getElapsedTime();
 
-    // Smoothly interpolate time of day
+    // Smoothly interpolate time of day & 3D weather atmosphere
+    let atmosphereDirty = false;
     if (Math.abs(this.currentTimeOfDay - this.targetTimeOfDay) > 0.005) {
       this.currentTimeOfDay = THREE.MathUtils.damp(
         this.currentTimeOfDay,
@@ -2009,6 +2262,154 @@ export class CampusScene {
         7,
         delta,
       );
+      atmosphereDirty = true;
+    }
+
+    const targetRain =
+      this.weatherEnabled && (this.weatherCondition === 'rain' || this.weatherCondition === 'thunderstorm')
+        ? 1
+        : 0;
+    const targetStorm =
+      this.weatherEnabled && this.weatherCondition === 'thunderstorm' ? 1 : 0;
+    const targetCloud = !this.weatherEnabled
+      ? 0.25
+      : this.weatherCondition === 'sunny'
+        ? 0.14
+        : this.weatherCondition === 'partly-cloudy'
+          ? 0.72
+          : 1.0;
+    const targetSunBoost = this.weatherEnabled && this.weatherCondition === 'sunny' ? 1 : 0;
+    const targetHaze = this.weatherEnabled ? this.targetPm25Haze : 0;
+
+    if (
+      Math.abs(this.weatherRainFactor - targetRain) > 0.003 ||
+      Math.abs(this.weatherStormFactor - targetStorm) > 0.003 ||
+      Math.abs(this.weatherCloudFactor - targetCloud) > 0.003 ||
+      Math.abs(this.weatherSunFactor - targetSunBoost) > 0.003 ||
+      Math.abs(this.weatherHazeFactor - targetHaze) > 0.003
+    ) {
+      this.weatherRainFactor = THREE.MathUtils.damp(this.weatherRainFactor, targetRain, 4.5, delta);
+      this.weatherStormFactor = THREE.MathUtils.damp(this.weatherStormFactor, targetStorm, 4.0, delta);
+      this.weatherCloudFactor = THREE.MathUtils.damp(this.weatherCloudFactor, targetCloud, 3.8, delta);
+      this.weatherSunFactor = THREE.MathUtils.damp(this.weatherSunFactor, targetSunBoost, 4.5, delta);
+      this.weatherHazeFactor = THREE.MathUtils.damp(this.weatherHazeFactor, targetHaze, 3.5, delta);
+      atmosphereDirty = true;
+    }
+
+    // Drift sky clouds
+    const windSpeedMult = 1 + this.weatherRainFactor * 1.4 + this.weatherStormFactor * 1.5;
+    for (let i = 0; i < this.cloudItems.length; i++) {
+      const cl = this.cloudItems[i];
+      cl.group.position.x += cl.speed * windSpeedMult * delta;
+      cl.group.position.y = cl.baseY + Math.sin(elapsed * 0.4 + i) * 1.1;
+      if (cl.group.position.x > 220) cl.group.position.x = -220;
+    }
+
+    // Thunderstorm lightning flashes & 3D bolt strikes
+    if (this.weatherStormFactor > 0.45 && this.weatherEnabled) {
+      this.lightningTimer -= delta;
+      if (this.lightningTimer <= 0) {
+        this.lightningTimer = 3.2 + Math.random() * 4.8;
+        this.lightningFlash = 1.0;
+        this.activeBoltIdx = Math.floor(Math.random() * this.lightningBolts.length);
+        this.callbacks.onThunderFlash?.();
+      }
+    }
+    if (this.lightningFlash > 0.003) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - delta * 3.4);
+      const flicker =
+        this.lightningFlash > 0.65
+          ? 1.0
+          : this.lightningFlash > 0.45
+            ? 0.25
+            : this.lightningFlash > 0.25
+              ? 0.85
+              : this.lightningFlash * 1.8;
+      this.lightningLight.intensity = flicker * 4.5;
+      this.lightningBolts.forEach((bolt, idx) => {
+        const show = idx === this.activeBoltIdx && this.lightningFlash > 0.35;
+        bolt.visible = show;
+        (bolt.material as THREE.LineBasicMaterial).opacity = show ? flicker : 0;
+      });
+      atmosphereDirty = true;
+    } else if (this.lightningLight.intensity > 0) {
+      this.lightningLight.intensity = 0;
+      this.lightningBolts.forEach((b) => {
+        b.visible = false;
+      });
+      atmosphereDirty = true;
+    }
+
+    // Animate 3D falling rain & ground splash rings
+    if (this.weatherRainFactor > 0.01) {
+      this.rainInst.visible = true;
+      this.splashInst.visible = true;
+      const activeCount = Math.floor(
+        THREE.MathUtils.lerp(600, 1000, this.weatherStormFactor) * this.weatherRainFactor,
+      );
+      this.rainInst.count = activeCount;
+      this.rainMat.opacity = 0.48 * this.weatherRainFactor;
+
+      const windTilt = 0.08 + this.weatherStormFactor * 0.14;
+      const windPushX = (3.5 + this.weatherStormFactor * 6.5) * delta;
+      const cx = this.controls.target.x;
+      const cz = this.controls.target.z;
+
+      for (let i = 0; i < activeCount; i++) {
+        const idx = i * 4;
+        let rx = this.rainData[idx] + windPushX;
+        let ry = this.rainData[idx + 1] - this.rainData[idx + 3] * (1 + this.weatherStormFactor * 0.28) * delta;
+        let rz = this.rainData[idx + 2];
+
+        if (ry < 0.2) {
+          ry = 56 + Math.random() * 10;
+          rx = cx + (Math.random() - 0.5) * 170;
+          rz = cz + (Math.random() - 0.5) * 170;
+        }
+        if (rx - cx > 90) rx -= 180;
+        if (rx - cx < -90) rx += 180;
+        if (rz - cz > 90) rz -= 180;
+        if (rz - cz < -90) rz += 180;
+
+        this.rainData[idx] = rx;
+        this.rainData[idx + 1] = ry;
+        this.rainData[idx + 2] = rz;
+
+        _weatherDummy.position.set(rx, ry, rz);
+        _weatherDummy.rotation.set(0, 0, windTilt);
+        _weatherDummy.scale.set(1, 1 + this.weatherStormFactor * 0.3, 1);
+        _weatherDummy.updateMatrix();
+        this.rainInst.setMatrixAt(i, _weatherDummy.matrix);
+      }
+      this.rainInst.instanceMatrix.needsUpdate = true;
+
+      // Splash rings on ground
+      const splashCount = Math.floor(64 * this.weatherRainFactor);
+      this.splashInst.count = splashCount;
+      this.splashMat.opacity = 0.42 * this.weatherRainFactor;
+      for (let i = 0; i < splashCount; i++) {
+        const idx = i * 4;
+        let age = this.splashData[idx + 2] + this.splashData[idx + 3] * delta;
+        if (age >= 1) {
+          age -= 1;
+          this.splashData[idx] = cx + (Math.random() - 0.5) * 110;
+          this.splashData[idx + 1] = cz + (Math.random() - 0.5) * 110;
+        }
+        this.splashData[idx + 2] = age;
+        const sc = 0.4 + age * 2.1;
+        _weatherDummy.position.set(this.splashData[idx], 0.25, this.splashData[idx + 1]);
+        _weatherDummy.rotation.set(0, 0, 0);
+        _weatherDummy.scale.set(sc, 1, sc);
+        _weatherDummy.updateMatrix();
+        this.splashInst.setMatrixAt(i, _weatherDummy.matrix);
+      }
+      this.splashInst.instanceMatrix.needsUpdate = true;
+    } else {
+      if (this.rainInst.visible) this.rainInst.visible = false;
+      if (this.splashInst.visible) this.splashInst.visible = false;
+    }
+
+    if (atmosphereDirty) {
       this.applyAtmosphere(this.currentTimeOfDay);
     }
 

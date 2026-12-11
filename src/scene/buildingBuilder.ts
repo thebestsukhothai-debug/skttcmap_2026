@@ -2508,6 +2508,145 @@ export function buildAllCampusBuildings(
       carCabinInst.computeBoundingSphere();
 
       group.add(pad, archRoof, ribInst, postInst, ledStrip, stripeInst, carBodyInst, carCabinInst);
+    } else if (b.style === 'wall-carport') {
+      // โรงจอดรถติดผนังด้านหลังอาคารอำนวยการ (Lean-to sloped roof attached flush to M's rear wall +Z)
+      const pad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w, 0.18, d)),
+        plinthMat,
+      );
+      pad.position.y = 0.09;
+      pad.receiveShadow = true;
+
+      const rearRoofMat = track(
+        new THREE.MeshStandardMaterial({
+          map: metalSheetTex,
+          color: 0x334155,
+          roughness: 0.42,
+          metalness: 0.5,
+        }),
+      );
+      const slopeLen = Math.hypot(d + 0.35, 0.58);
+      const canopy = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.35, 0.14, slopeLen)),
+        rearRoofMat,
+      );
+      // Higher at +d/2 (flush against Building M rear wall at Z=65.5), sloping down toward -d/2 (road)
+      canopy.position.set(0, 2.98, -0.1);
+      canopy.rotation.x = Math.atan2(0.58, d + 0.35);
+      canopy.castShadow = true;
+      canopy.receiveShadow = true;
+
+      const steelWhiteMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38, metalness: 0.55 }),
+      );
+      // Horizontal ledger beam bolted flush against Building M's rear wall
+      const wallLedger = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.2, 0.18, 0.18)),
+        steelWhiteMat,
+      );
+      wallLedger.position.set(0, 3.22, d / 2 - 0.09);
+
+      // Front fascia beam along outer (-Z) edge
+      const frontFascia = new THREE.Mesh(
+        track(new THREE.BoxGeometry(w + 0.36, 0.16, 0.12)),
+        steelWhiteMat,
+      );
+      frontFascia.position.set(0, 2.68, -d / 2 - 0.22);
+
+      // Steel support columns (outer row + rear wall-hugging piers)
+      const outerCols = 7;
+      const colOuterGeo = track(new THREE.CylinderGeometry(0.1, 0.12, 2.66, 8));
+      colOuterGeo.translate(0, 1.33, 0);
+      const colInnerGeo = track(new THREE.CylinderGeometry(0.09, 0.11, 3.16, 8));
+      colInnerGeo.translate(0, 1.58, 0);
+
+      const outerColInst = new THREE.InstancedMesh(colOuterGeo, steelWhiteMat, outerCols);
+      const innerColInst = new THREE.InstancedMesh(colInnerGeo, steelWhiteMat, outerCols);
+      outerColInst.castShadow = true;
+
+      const wDummy = new THREE.Object3D();
+      for (let i = 0; i < outerCols; i++) {
+        const px = -w / 2 + 0.55 + (i * (w - 1.1)) / (outerCols - 1);
+        wDummy.position.set(px, 0.15, -d / 2 + 0.28);
+        wDummy.rotation.set(0, 0, 0);
+        wDummy.scale.set(1, 1, 1);
+        wDummy.updateMatrix();
+        outerColInst.setMatrixAt(i, wDummy.matrix);
+
+        wDummy.position.set(px, 0.15, d / 2 - 0.15);
+        wDummy.updateMatrix();
+        innerColInst.setMatrixAt(i, wDummy.matrix);
+      }
+      outerColInst.instanceMatrix.needsUpdate = true;
+      innerColInst.instanceMatrix.needsUpdate = true;
+      outerColInst.computeBoundingSphere();
+      innerColInst.computeBoundingSphere();
+
+      // White stall stripes & staff cars parked facing M's rear wall
+      const bayCount = 11;
+      const stripeGeo = track(new THREE.BoxGeometry(0.11, 0.025, d * 0.84));
+      const stripeMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 }));
+      const stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, bayCount + 1);
+      for (let i = 0; i <= bayCount; i++) {
+        const sx = -w / 2 + 0.7 + (i * (w - 1.4)) / bayCount;
+        wDummy.position.set(sx, 0.19, 0);
+        wDummy.rotation.set(0, 0, 0);
+        wDummy.scale.set(1, 1, 1);
+        wDummy.updateMatrix();
+        stripeInst.setMatrixAt(i, wDummy.matrix);
+      }
+      stripeInst.instanceMatrix.needsUpdate = true;
+      stripeInst.computeBoundingSphere();
+
+      const staffSlots = [0, 1, 3, 4, 6, 8, 9];
+      const carBodyGeo = track(new THREE.BoxGeometry(1.66, 0.68, 3.2));
+      const carCabinGeo = track(new THREE.BoxGeometry(1.4, 0.52, 1.65));
+      const carBodyMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.22 }),
+      );
+      const carCabinMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.15 }),
+      );
+      const carBodyInst = new THREE.InstancedMesh(carBodyGeo, carBodyMat, staffSlots.length);
+      const carCabinInst = new THREE.InstancedMesh(carCabinGeo, carCabinMat, staffSlots.length);
+      carBodyInst.castShadow = true;
+      const staffColors = [
+        new THREE.Color('#f8fafc'),
+        new THREE.Color('#475569'),
+        new THREE.Color('#1e40af'),
+        new THREE.Color('#cbd5e1'),
+        new THREE.Color('#991b1b'),
+      ];
+      staffSlots.forEach((slotIdx, idx) => {
+        const cx = -w / 2 + 0.7 + ((slotIdx + 0.5) * (w - 1.4)) / bayCount;
+        wDummy.position.set(cx, 0.54, 0.05);
+        wDummy.rotation.set(0, 0, 0);
+        wDummy.scale.set(1, 1, 1);
+        wDummy.updateMatrix();
+        carBodyInst.setMatrixAt(idx, wDummy.matrix);
+        carBodyInst.setColorAt(idx, staffColors[idx % staffColors.length]);
+
+        wDummy.position.set(cx, 1.1, 0.15);
+        wDummy.updateMatrix();
+        carCabinInst.setMatrixAt(idx, wDummy.matrix);
+      });
+      carBodyInst.instanceMatrix.needsUpdate = true;
+      if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
+      carCabinInst.instanceMatrix.needsUpdate = true;
+      carBodyInst.computeBoundingSphere();
+      carCabinInst.computeBoundingSphere();
+
+      group.add(
+        pad,
+        canopy,
+        wallLedger,
+        frontFascia,
+        outerColInst,
+        innerColInst,
+        stripeInst,
+        carBodyInst,
+        carCabinInst,
+      );
     } else if (b.style === 'moto-parking') {
       // โรงจอดรถมอเตอร์ไซค์ (Long East covered motorcycle shed facing -X East Road)
       const pad = new THREE.Mesh(

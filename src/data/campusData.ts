@@ -36,6 +36,7 @@ export interface CampusBuilding {
     | 'restroom'
     | 'carport'
     | 'arched-carport'
+    | 'wall-carport'
     | 'moto-parking'
     | 'car-care';
   labelOffsetY: number;
@@ -991,6 +992,24 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
     cameraOffset: [-16, 14, -22],
     subRooms: ['โรงจอดรถหลังคาทรงโค้งสีน้ำเงินชิดรั้วด้านหน้า (ฝั่งขวา)', 'ยาวจากประตูทางเข้าหลักจนถึงถนนด้านข้างฝั่งตะวันออก'],
     description: 'โรงจอดรถหลังคาทรงโค้งสีน้ำเงินตลอดแนวชิดรั้วด้านหน้าทิศใต้ฝั่งขวา ตั้งแต่ประตูทางเข้าหลักถึงแนวถนนด้านข้างฝั่งตะวันออก',
+    hasNightLights: true,
+  },
+  {
+    id: 'M_REAR_CARPORT',
+    code: 'จอดรถ',
+    nameTh: 'โรงจอดรถหลังอาคารอำนวยการ',
+    shortNameTh: 'โรงจอดรถหลังอำนวยการ',
+    category: 'facility',
+    position: [34, 0, 63.5],
+    size: [32.6, 3.3, 4.0],
+    roofColor: '#334155',
+    wallColor: '#f8fafc',
+    accentColor: '#94a3b8',
+    style: 'wall-carport',
+    labelOffsetY: 6.2,
+    cameraOffset: [-18, 16, -24],
+    subRooms: ['โรงจอดรถยนต์บุคลากรติดผนังด้านหลังอาคารอำนวยการ'],
+    description: 'โรงจอดรถยนต์มีหลังคาลาดเอียงยึดติดกับผนังด้านหลังอาคารอำนวยการ (ฝั่งติดถนนระหว่างตึกอำนวยการกับสนามฟุตบอล)',
     hasNightLights: true,
   },
 ];
