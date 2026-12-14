@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Building2,
   ChevronDown,
   ChevronUp,
@@ -10,6 +11,7 @@ import {
   Droplets,
   Eye,
   EyeOff,
+  Fish,
   Footprints,
   Gauge,
   Layers,
@@ -36,7 +38,13 @@ import {
   CampusCategory,
   FloorPlanSlot,
 } from '../data/campusData';
-import { CampusScene, ProjectedLabel, StudentGender } from '../scene/CampusScene';
+import {
+  CampusScene,
+  FishingState,
+  ProjectedLabel,
+  STUDENT_CHARACTER_PRESETS,
+  StudentGender,
+} from '../scene/CampusScene';
 import { subscribeVisitorStats, VisitorStatsState } from '../services/visitorStats';
 import {
   fetchSukhothaiWeather,
@@ -158,8 +166,18 @@ export default function SchoolMapApp() {
   const [adminFloor, setAdminFloor] = useState<null | 1 | 2 | 3>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [walkMode, setWalkMode] = useState<boolean>(false);
-  const [studentGender, setStudentGender] = useState<StudentGender>('male');
+  const [characterPresetId, setCharacterPresetId] = useState<string>('male_1');
+  const [charPickerTab, setCharPickerTab] = useState<StudentGender>('male');
+  const [charPickerOpen, setCharPickerOpen] = useState<boolean>(false);
   const [walkSprinting, setWalkSprinting] = useState<boolean>(false);
+  const [fishingState, setFishingState] = useState<FishingState>({
+    nearLagoon: false,
+    isSitting: false,
+    status: 'idle',
+    caughtCount: 0,
+    lastCatch: null,
+    missedMessage: null,
+  });
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const joystickPadRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerId = useRef<number | null>(null);
@@ -485,6 +503,9 @@ export default function SchoolMapApp() {
         onThunderFlash: () => {
           weatherAudioRef.current?.playThunderClap();
         },
+        onFishingChange: (st) => {
+          setFishingState(st);
+        },
       });
       sceneRef.current = campusScene;
     } catch {
@@ -532,15 +553,28 @@ export default function SchoolMapApp() {
 
   useEffect(() => {
     sceneRef.current?.setWalkMode(walkMode);
+    if (!walkMode) setCharPickerOpen(false);
   }, [walkMode, retryKey]);
 
   useEffect(() => {
-    sceneRef.current?.setStudentGender(studentGender);
-  }, [studentGender, retryKey]);
+    sceneRef.current?.setStudentCharacter(characterPresetId);
+  }, [characterPresetId, retryKey]);
 
   useEffect(() => {
     sceneRef.current?.setWalkSprinting(walkSprinting);
   }, [walkSprinting]);
+
+  const activeCharacter = useMemo(
+    () =>
+      STUDENT_CHARACTER_PRESETS.find((p) => p.id === characterPresetId) ??
+      STUDENT_CHARACTER_PRESETS[0],
+    [characterPresetId],
+  );
+
+  const visibleCharacterList = useMemo(
+    () => STUDENT_CHARACTER_PRESETS.filter((p) => p.gender === charPickerTab),
+    [charPickerTab],
+  );
 
   const panelSurface = timeInfo.isNight
     ? 'bg-slate-900/92 text-slate-100 border-slate-700/80'
@@ -1875,6 +1909,20 @@ export default function SchoolMapApp() {
             )}
 
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              {selectedBuilding.id === 'LAGOON' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalkMode(true);
+                    setSelectedId(null);
+                    sceneRef.current?.startFishing(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-700 cursor-pointer transition-colors"
+                >
+                  <Fish className="w-3.5 h-3.5" />
+                  <span>ไปนั่งตกปลาริมสระใหญ่</span>
+                </button>
+              )}
               {walkMode && (
                 <button
                   type="button"
@@ -1989,65 +2037,335 @@ export default function SchoolMapApp() {
             </div>
           )}
 
-          {/* Compact Character & Walk Dock (Bottom-Center on tablet/desktop, Bottom-Right on narrow mobile) */}
+          {/* Compact Roblox Character Picker & Walk Dock */}
           {!selectedBuilding && (
-            <div className="absolute bottom-4 right-3 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-20 max-w-[calc(100vw-9.25rem)] sm:max-w-[calc(100vw-18rem)]">
+            <div className="absolute bottom-4 right-3 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-20 max-w-[calc(100vw-9.25rem)] sm:max-w-[calc(100vw-16rem)] flex flex-col items-end sm:items-center gap-2">
+              {/* Popover: 10 Roblox Characters (ชาย 5 / หญิง 5) */}
+              {charPickerOpen && (
+                <div
+                  className={`w-72 sm:w-80 rounded-2xl border shadow-2xl p-3 text-xs ${solidPanelSurface}`}
+                >
+                  <div
+                    className={`flex items-center justify-between gap-2 pb-2 mb-2 border-b ${
+                      timeInfo.isNight ? 'border-slate-700/80' : 'border-slate-200/80'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-display font-bold text-sm">
+                        เลือกตัวละครสไตล์ Roblox
+                      </div>
+                      <div className={`text-[11px] ${mutedText}`}>
+                        เลือกได้ 10 แบบ (ชาย 5 · หญิง 5)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCharPickerOpen(false)}
+                      aria-label="ปิดหน้าต่างเลือกตัวละคร"
+                      className={`p-1 rounded-lg cursor-pointer ${
+                        timeInfo.isNight
+                          ? 'text-slate-400 hover:bg-slate-800'
+                          : 'text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Gender Tabs: ชาย 5 | หญิง 5 */}
+                  <div
+                    className={`grid grid-cols-2 gap-1 p-1 rounded-xl mb-2.5 ${
+                      timeInfo.isNight ? 'bg-slate-800' : 'bg-slate-100'
+                    }`}
+                  >
+                    {(
+                      [
+                        { id: 'male', label: 'ตัวละครชาย (5)' },
+                        { id: 'female', label: 'ตัวละครหญิง (5)' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = charPickerTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setCharPickerTab(tab.id)}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                            active
+                              ? tab.id === 'male'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'bg-pink-600 text-white shadow-sm'
+                              : timeInfo.isNight
+                                ? 'text-slate-300 hover:text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 5 Presets List for Selected Gender */}
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {visibleCharacterList.map((preset) => {
+                      const isSelected = preset.id === activeCharacter.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setCharacterPresetId(preset.id);
+                            setCharPickerOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 p-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                            isSelected
+                              ? preset.gender === 'male'
+                                ? 'border-blue-500 bg-blue-600/15'
+                                : 'border-pink-500 bg-pink-600/15'
+                              : timeInfo.isNight
+                                ? 'border-slate-700/80 bg-slate-800/70 hover:bg-slate-800'
+                                : 'border-slate-200 bg-slate-50/80 hover:bg-slate-100'
+                          }`}
+                        >
+                          {/* Mini Roblox Blocky Avatar Badge */}
+                          <span
+                            style={{ backgroundColor: preset.swatchColor }}
+                            className="w-8 h-8 rounded-lg border border-white/30 shadow-sm shrink-0 flex flex-col items-center justify-center text-white font-display font-bold text-xs"
+                          >
+                            {preset.numberLabel}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-semibold text-xs truncate">
+                                {preset.nameTh}
+                              </span>
+                              {isSelected && (
+                                <span
+                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+                                    preset.gender === 'male'
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-pink-600 text-white'
+                                  }`}
+                                >
+                                  กำลังใช้
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-[11px] truncate ${mutedText}`}>
+                              {preset.outfitTh}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Fishing Status / Bite Alert Banner above Walk Bar */}
+              {(fishingState.isSitting || fishingState.nearLagoon) && !charPickerOpen && (
+                <div
+                  className={`flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 rounded-xl border shadow-lg text-xs font-medium ${
+                    fishingState.isSitting && fishingState.status === 'biting'
+                      ? 'bg-amber-500 text-slate-950 border-amber-300'
+                      : fishingState.isSitting && fishingState.status === 'caught'
+                        ? 'bg-emerald-600 text-white border-emerald-400'
+                        : solidPanelSurface
+                  }`}
+                >
+                  <Fish className="w-4 h-4 shrink-0" />
+                  {fishingState.isSitting ? (
+                    <>
+                      {fishingState.status === 'biting' ? (
+                        <span className="font-bold">
+                          ปลากินเบ็ดแล้ว! กด Space หรือแตะ &quot;ดึงเบ็ด!&quot;
+                        </span>
+                      ) : fishingState.status === 'reeling' ? (
+                        <span>กำลังเย่อปลาขึ้นจากสระ...</span>
+                      ) : fishingState.status === 'caught' && fishingState.lastCatch ? (
+                        <span className="font-semibold">
+                          ตกได้ {fishingState.lastCatch.nameTh} ({fishingState.lastCatch.sizeCm} ซม.)
+                          {fishingState.lastCatch.rarity === 'legendary'
+                            ? ' · หายากระดับตำนาน!'
+                            : fishingState.lastCatch.rarity === 'rare'
+                              ? ' · ปลาหายาก!'
+                              : ''}
+                        </span>
+                      ) : fishingState.missedMessage ? (
+                        <span>{fishingState.missedMessage}</span>
+                      ) : (
+                        <span>กำลังนั่งตกปลาริมสระใหญ่ · รอทุ่นกระตุก</span>
+                      )}
+                      {fishingState.caughtCount > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
+                            fishingState.status === 'biting'
+                              ? 'bg-slate-950/15 text-slate-950'
+                              : fishingState.status === 'caught'
+                                ? 'bg-white/20 text-white'
+                                : 'bg-cyan-600 text-white'
+                          }`}
+                        >
+                          ได้แล้ว {fishingState.caughtCount} ตัว
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span>อยู่ริมสระน้ำใหญ่แล้ว — กด F หรือแตะ &quot;นั่งตกปลา&quot;</span>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom Walk Controls Bar */}
               <div
                 className={`flex flex-wrap items-center justify-end sm:justify-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border shadow-xl ${panelSurface}`}
               >
-                {/* Gender Switcher */}
-                <div
-                  className={`inline-flex items-center gap-1 p-1 rounded-xl ${
-                    timeInfo.isNight ? 'bg-slate-800' : 'bg-slate-100'
-                  }`}
-                >
-                  {(
-                    [
-                      { id: 'male', label: 'นักเรียนชาย' },
-                      { id: 'female', label: 'นักเรียนหญิง' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = studentGender === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setStudentGender(opt.id)}
-                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : timeInfo.isNight
-                              ? 'text-slate-300 hover:text-white'
-                              : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <User className="w-3.5 h-3.5 shrink-0" />
-                        <span>{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Sprint / Run Toggle */}
+                {/* Character Picker Trigger */}
                 <button
                   type="button"
-                  onClick={() => setWalkSprinting((v) => !v)}
-                  aria-pressed={walkSprinting}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                    walkSprinting
-                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setCharPickerTab(activeCharacter.gender);
+                    setCharPickerOpen((v) => !v);
+                  }}
+                  aria-expanded={charPickerOpen}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    charPickerOpen
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
                       : timeInfo.isNight
-                        ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                        ? 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700'
+                        : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
                   }`}
                 >
-                  {walkSprinting ? 'กำลังวิ่ง' : 'วิ่ง'}
+                  <span
+                    style={{ backgroundColor: activeCharacter.swatchColor }}
+                    className="w-4 h-4 rounded-sm inline-flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                  >
+                    {activeCharacter.numberLabel}
+                  </span>
+                  <User className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+                  <span>
+                    {activeCharacter.nameTh} ({activeCharacter.gender === 'male' ? 'ช' : 'ญ'}
+                    {activeCharacter.numberLabel})
+                  </span>
+                  <ChevronUp
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                      charPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
+
+                {fishingState.isSitting ? (
+                  <>
+                    {/* Reel In Button when Sitting & Fishing */}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        sceneRef.current?.reelFishing();
+                      }}
+                      title="ดึงเบ็ด (กด Spacebar)"
+                      className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shadow-sm ${
+                        fishingState.status === 'biting'
+                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 scale-105'
+                          : 'bg-cyan-600 hover:bg-cyan-700 text-white'
+                      }`}
+                    >
+                      <Fish className="w-3.5 h-3.5 shrink-0" />
+                      <span>{fishingState.status === 'biting' ? 'ดึงเบ็ด!' : 'ดึงเบ็ด'}</span>
+                    </button>
+
+                    {/* Stand Up Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        sceneRef.current?.stopFishing();
+                      }}
+                      title="ลุกขึ้นเดินต่อ (กด F หรือเดิน)"
+                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                        timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
+                      }`}
+                    >
+                      ลุกขึ้น
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {/* Jump Button (also triggered via Spacebar) */}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        sceneRef.current?.triggerWalkJump();
+                      }}
+                      title="กระโดด (กด Spacebar)"
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shadow-sm"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                      <span>กระโดด</span>
+                    </button>
+
+                    {/* Sit & Fish Button (near lagoon -> sit immediately; far -> warp to lakeside deck) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        setCharPickerOpen(false);
+                        sceneRef.current?.startFishing(true);
+                      }}
+                      title={
+                        fishingState.nearLagoon
+                          ? 'นั่งตกปลาข้างสระใหญ่ (กด F)'
+                          : 'วาร์ปไปนั่งตกปลาข้างสระใหญ่'
+                      }
+                      className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                        fishingState.nearLagoon
+                          ? 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-sm'
+                          : timeInfo.isNight
+                            ? 'bg-slate-800 text-cyan-300 border border-slate-700 hover:bg-slate-700'
+                            : 'bg-cyan-50 text-cyan-800 border border-cyan-200 hover:bg-cyan-100'
+                      }`}
+                    >
+                      <Fish className="w-3.5 h-3.5 shrink-0" />
+                      <span>{fishingState.nearLagoon ? 'นั่งตกปลา' : 'ตกปลาสระใหญ่'}</span>
+                    </button>
+                  </>
+                )}
+
+                {/* Sprint / Run Toggle */}
+                {!fishingState.isSitting && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setWalkSprinting((v) => !v);
+                    }}
+                    aria-pressed={walkSprinting}
+                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      walkSprinting
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    {walkSprinting ? 'กำลังวิ่ง' : 'วิ่ง'}
+                  </button>
+                )}
 
                 {/* Return to Main Entrance */}
                 <button
                   type="button"
-                  onClick={() => sceneRef.current?.teleportStudentNearBuilding(null)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    sceneRef.current?.teleportStudentNearBuilding(null);
+                  }}
                   title="ย้ายตัวละครกลับหน้าประตูทางเข้า"
                   className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                     timeInfo.isNight
@@ -2156,6 +2474,10 @@ export default function SchoolMapApp() {
             {walkMode ? (
               <>
                 <span>W A S D / ลูกศร เดิน</span>
+                <span aria-hidden="true">·</span>
+                <span>Space กระโดด/ดึงเบ็ด</span>
+                <span aria-hidden="true">·</span>
+                <span>F ตกปลา</span>
                 <span aria-hidden="true">·</span>
                 <span>Shift วิ่ง</span>
                 <span aria-hidden="true">·</span>

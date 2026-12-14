@@ -16,13 +16,34 @@ import {
 } from './textures';
 import {
   buildStudentCharacter,
+  FishingPose,
+  STUDENT_CHARACTER_PRESETS,
   StudentCharacterRig,
   StudentGender,
 } from './studentCharacter';
 import type { WeatherCondition } from '../services/weatherService';
 
-export type { StudentGender } from './studentCharacter';
+export type { StudentCharacterPreset, StudentGender } from './studentCharacter';
+export { STUDENT_CHARACTER_PRESETS } from './studentCharacter';
 export type { WeatherCondition } from '../services/weatherService';
+
+export type FishingStatus = 'idle' | 'waiting' | 'biting' | 'reeling' | 'caught';
+
+export interface CaughtFishInfo {
+  nameTh: string;
+  sizeCm: number;
+  rarity: 'common' | 'rare' | 'legendary';
+  colorHex: number;
+}
+
+export interface FishingState {
+  nearLagoon: boolean;
+  isSitting: boolean;
+  status: FishingStatus;
+  caughtCount: number;
+  lastCatch: CaughtFishInfo | null;
+  missedMessage: string | null;
+}
 
 export interface ProjectedLabel {
   id: string;
@@ -39,6 +60,7 @@ export interface CampusSceneCallbacks {
   onCompassChange?: (headingDeg: number) => void;
   onContextLost?: (lost: boolean) => void;
   onThunderFlash?: () => void;
+  onFishingChange?: (state: FishingState) => void;
 }
 
 interface HighwayCar {
@@ -124,6 +146,34 @@ const _cloudColorRain = new THREE.Color('#94a3b8');
 const _cloudColorStorm = new THREE.Color('#475569');
 const _sunColorBright = new THREE.Color('#fff5cc');
 const _skyColorHaze = new THREE.Color('#cfc0aa');
+const _rodTipVec = new THREE.Vector3();
+
+const LAGOON_CURB = {
+  minX: -15.7,
+  maxX: 17.7,
+  minZ: -96.2,
+  maxZ: -52.8,
+  waterMinX: -14.2,
+  waterMaxX: 16.2,
+  waterMinZ: -94.6,
+  waterMaxZ: -54.4,
+};
+
+const FISH_SPECIES_POOL: Array<{
+  nameTh: string;
+  minCm: number;
+  maxCm: number;
+  rarity: 'common' | 'rare' | 'legendary';
+  colorHex: number;
+  weight: number;
+}> = [
+  { nameTh: 'ปลานิลสุโขทัย', minCm: 22, maxCm: 34, rarity: 'common', colorHex: 0x38bdf8, weight: 32 },
+  { nameTh: 'ปลาตะเพียนขาว', minCm: 18, maxCm: 28, rarity: 'common', colorHex: 0xe2e8f0, weight: 28 },
+  { nameTh: 'ปลาดุกบิ๊กอุย', minCm: 28, maxCm: 42, rarity: 'common', colorHex: 0x475569, weight: 18 },
+  { nameTh: 'ปลาคาร์ฟสีทอง', minCm: 34, maxCm: 50, rarity: 'rare', colorHex: 0xfacc15, weight: 12 },
+  { nameTh: 'ปลาแรดชมพู', minCm: 38, maxCm: 54, rarity: 'rare', colorHex: 0xfb7185, weight: 7 },
+  { nameTh: 'ปลากระโห้ยักษ์เทคนิค', minCm: 62, maxCm: 88, rarity: 'legendary', colorHex: 0xf97316, weight: 3 },
+];
 
 export class CampusScene {
   private container: HTMLElement;
@@ -200,9 +250,13 @@ export class CampusScene {
   // Third-person walking student state
   private walkMode = false;
   private studentGender: StudentGender = 'male';
+  private characterPresetId = 'male_1';
   private studentRig!: StudentCharacterRig;
   private walkPos = new THREE.Vector3(-2, 0.08, 102);
   private walkVel = new THREE.Vector2(0, 0);
+  private walkJumpHeight = 0;
+  private walkVelY = 0;
+  private walkGrounded = true;
   private walkCharYaw = Math.PI; // Facing North (-Z) into campus
   private walkCamYaw = 0; // Chase camera behind student (+Z looking -Z)
   private walkCamPitch = 0.28;
@@ -213,6 +267,27 @@ export class CampusScene {
   private walkDragPointerId: number | null = null;
   private walkLastDrag = { x: 0, y: 0 };
   private walkColliders: WalkCollider[] = [];
+
+  // Lakeside sitting & fishing system around Central Lagoon
+  private isFishing = false;
+  private fishingStatus: FishingStatus = 'idle';
+  private fishingTimer = 0;
+  private nearLagoonCached = false;
+  private fishingCaughtCount = 0;
+  private fishingLastCatch: CaughtFishInfo | null = null;
+  private fishingPendingCatch: CaughtFishInfo | null = null;
+  private fishingMissedMessage: string | null = null;
+  private fishingExitPos = new THREE.Vector2(18.6, -73.0);
+  private fishingBobberBase = new THREE.Vector3(13.5, 0.38, -73.0);
+  private fishingBucketGroup!: THREE.Group;
+  private fishingBobberGroup!: THREE.Group;
+  private fishingLine!: THREE.Line;
+  private fishingLineAttr!: THREE.BufferAttribute;
+  private fishingRippleRing!: THREE.Mesh;
+  private fishingRippleMat!: THREE.MeshBasicMaterial;
+  private caughtFishGroup!: THREE.Group;
+  private caughtFishTailPivot!: THREE.Group;
+  private caughtFishMat!: THREE.MeshStandardMaterial;
 
   private labelSnapshots: ProjectedLabel[] = CAMPUS_BUILDINGS.map((b) => ({
     id: b.id,
@@ -324,6 +399,7 @@ export class CampusScene {
     this.buildPondFish();
     this.buildFootballMatch();
     this.buildWalkCharacterAndColliders();
+    this.buildFishingSystem();
 
     this.applyAtmosphere(this.currentTimeOfDay);
     this.updateCompassHeading();
@@ -1608,7 +1684,7 @@ export class CampusScene {
   }
 
   private buildWalkCharacterAndColliders() {
-    this.studentRig = buildStudentCharacter(this.studentGender);
+    this.studentRig = buildStudentCharacter(this.characterPresetId);
     this.studentRig.root.position.copy(this.walkPos);
     this.studentRig.root.rotation.y = this.walkCharYaw;
     this.studentRig.root.visible = false;
@@ -1655,6 +1731,148 @@ export class CampusScene {
       { minX: -15.7, maxX: 17.7, minZ: -96.2, maxZ: -52.8 }, // Central Lagoon water
       { minX: 8.2, maxX: 55.8, minZ: 84.2, maxZ: 105.8 }, // Front SE Pond
     );
+  }
+
+  private buildFishingSystem() {
+    // Two cozy wooden lakeside fishing decks on East & West banks of Central Lagoon (LAGOON)
+    const deckWoodMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x9a5b25, roughness: 0.78, metalness: 0.04 }),
+    );
+    const deckTrimMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x5c3412, roughness: 0.82, metalness: 0.04 }),
+    );
+    const buildLakesideDeck = (x: number, z: number) => {
+      const deck = new THREE.Group();
+      const base = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.35, 0.09, 2.8)), deckTrimMat);
+      base.position.y = 0.36;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      deck.add(base);
+
+      // Individual teak slats
+      const slatGeo = this.track(new THREE.BoxGeometry(1.28, 0.035, 0.34));
+      for (let i = -3; i <= 3; i++) {
+        const slat = new THREE.Mesh(slatGeo, deckWoodMat);
+        slat.position.set(0, 0.415, i * 0.38);
+        slat.receiveShadow = true;
+        deck.add(slat);
+      }
+
+      // Corner bollards
+      const postGeo = this.track(new THREE.CylinderGeometry(0.06, 0.07, 0.38, 8));
+      for (const pz of [-1.25, 1.25]) {
+        const post = new THREE.Mesh(postGeo, deckTrimMat);
+        post.position.set(x > 0 ? 0.56 : -0.56, 0.52, pz);
+        post.castShadow = true;
+        deck.add(post);
+      }
+
+      deck.position.set(x, 0, z);
+      this.scene.add(deck);
+    };
+    buildLakesideDeck(17.35, -73.0);
+    buildLakesideDeck(-15.35, -73.0);
+
+    // Tackle bucket beside seated angler
+    this.fishingBucketGroup = new THREE.Group();
+    const bucketBody = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.22, 0.17, 0.36, 12)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45, metalness: 0.08 })),
+    );
+    bucketBody.position.y = 0.18;
+    bucketBody.castShadow = true;
+    const bucketRim = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.24, 0.23, 0.05, 12)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.05 })),
+    );
+    bucketRim.position.y = 0.36;
+    const bucketWater = new THREE.Mesh(
+      this.track(new THREE.CircleGeometry(0.19, 12)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, metalness: 0.25 })),
+    );
+    bucketWater.rotation.x = -Math.PI / 2;
+    bucketWater.position.y = 0.34;
+    this.fishingBucketGroup.add(bucketBody, bucketRim, bucketWater);
+    this.fishingBucketGroup.visible = false;
+    this.scene.add(this.fishingBucketGroup);
+
+    // Classic red-and-white Roblox fishing bobber
+    this.fishingBobberGroup = new THREE.Group();
+    const bobberTop = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.28, metalness: 0.1 })),
+    );
+    const bobberBot = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.32, metalness: 0.08 })),
+    );
+    const bobberStem = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 6)),
+      this.track(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3 })),
+    );
+    bobberStem.position.y = 0.11;
+    this.fishingBobberGroup.add(bobberTop, bobberBot, bobberStem);
+    this.fishingBobberGroup.visible = false;
+    this.scene.add(this.fishingBobberGroup);
+
+    // 3D Fishing line connecting rod tip to bobber
+    const linePositions = new Float32Array(6);
+    const lineGeo = this.track(new THREE.BufferGeometry());
+    this.fishingLineAttr = new THREE.BufferAttribute(linePositions, 3);
+    lineGeo.setAttribute('position', this.fishingLineAttr);
+    const lineMat = this.track(
+      new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.85 }),
+    );
+    this.fishingLine = new THREE.Line(lineGeo, lineMat);
+    this.fishingLine.frustumCulled = false;
+    this.fishingLine.visible = false;
+    this.scene.add(this.fishingLine);
+
+    // Water ripple ring around bobber
+    const rippleGeo = this.track(new THREE.RingGeometry(0.2, 0.36, 18));
+    rippleGeo.rotateX(-Math.PI / 2);
+    this.fishingRippleMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xf0f9ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    this.fishingRippleRing = new THREE.Mesh(rippleGeo, this.fishingRippleMat);
+    this.fishingRippleRing.visible = false;
+    this.scene.add(this.fishingRippleRing);
+
+    // Leaping caught fish mesh (shown during reeling arc!)
+    this.caughtFishMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        roughness: 0.32,
+        metalness: 0.12,
+        flatShading: true,
+      }),
+    );
+    this.caughtFishGroup = new THREE.Group();
+    const cBodyGeo = this.track(new THREE.ConeGeometry(0.24, 0.72, 7));
+    cBodyGeo.rotateX(Math.PI / 2);
+    cBodyGeo.scale(0.65, 1.0, 1.0);
+    const cBody = new THREE.Mesh(cBodyGeo, this.caughtFishMat);
+
+    const cDorsal = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.04, 0.22, 0.24)), this.caughtFishMat);
+    cDorsal.position.set(0, 0.2, -0.04);
+
+    this.caughtFishTailPivot = new THREE.Group();
+    this.caughtFishTailPivot.position.set(0, 0, -0.36);
+    const cTailGeo = this.track(new THREE.ConeGeometry(0.18, 0.28, 4));
+    cTailGeo.rotateX(-Math.PI / 2);
+    cTailGeo.scale(0.35, 1.0, 1.0);
+    cTailGeo.translate(0, 0, -0.14);
+    const cTail = new THREE.Mesh(cTailGeo, this.caughtFishMat);
+    this.caughtFishTailPivot.add(cTail);
+
+    this.caughtFishGroup.add(cBody, cDorsal, this.caughtFishTailPivot);
+    this.caughtFishGroup.visible = false;
+    this.scene.add(this.caughtFishGroup);
   }
 
   private getGroundHeightAt(x: number, z: number): number {
@@ -1721,9 +1939,16 @@ export class CampusScene {
     this.studentRig.root.visible = enabled;
     this.controls.enabled = !enabled;
     this.walkVel.set(0, 0);
+    this.walkJumpHeight = 0;
+    this.walkVelY = 0;
+    this.walkGrounded = true;
     this.walkJoystick.x = 0;
     this.walkJoystick.y = 0;
     this.walkDragPointerId = null;
+
+    if (!enabled && this.isFishing) {
+      this.stopFishing();
+    }
 
     if (enabled) {
       this.isFlying = false;
@@ -1735,14 +1960,231 @@ export class CampusScene {
       this.studentRig.root.position.copy(this.walkPos);
       this.studentRig.root.rotation.y = this.walkCharYaw;
       this.controls.target.set(this.walkPos.x, this.walkPos.y + 1.55, this.walkPos.z);
+      this.nearLagoonCached = this.computeNearLagoon(this.walkPos.x, this.walkPos.z);
+      this.emitFishingState();
     } else {
+      this.nearLagoonCached = false;
+      this.emitFishingState();
       this.focusBuilding(null);
+    }
+  }
+
+  private computeNearLagoon(x: number, z: number): boolean {
+    const cx = THREE.MathUtils.clamp(x, LAGOON_CURB.minX, LAGOON_CURB.maxX);
+    const cz = THREE.MathUtils.clamp(z, LAGOON_CURB.minZ, LAGOON_CURB.maxZ);
+    return Math.hypot(x - cx, z - cz) <= 3.2;
+  }
+
+  private emitFishingState() {
+    this.callbacks.onFishingChange?.({
+      nearLagoon: this.nearLagoonCached,
+      isSitting: this.isFishing,
+      status: this.fishingStatus,
+      caughtCount: this.fishingCaughtCount,
+      lastCatch: this.fishingLastCatch,
+      missedMessage: this.fishingMissedMessage,
+    });
+  }
+
+  public startFishing(teleportIfFar = true) {
+    if (!this.hasWebGL) return;
+    if (!this.walkMode) {
+      this.setWalkMode(true);
+    }
+
+    const px = this.walkPos.x;
+    const pz = this.walkPos.z;
+    const cx = THREE.MathUtils.clamp(px, LAGOON_CURB.minX, LAGOON_CURB.maxX);
+    const cz = THREE.MathUtils.clamp(pz, LAGOON_CURB.minZ, LAGOON_CURB.maxZ);
+    const dist = Math.hypot(px - cx, pz - cz);
+
+    let seatX = 17.35;
+    let seatZ = -73.0;
+    let exitX = 18.7;
+    let exitZ = -73.0;
+    let forwardX = -1;
+    let forwardZ = 0;
+
+    if (dist <= 3.6) {
+      // Find closest curb edge point to current character position
+      const dWest = Math.abs(px - LAGOON_CURB.minX);
+      const dEast = Math.abs(px - LAGOON_CURB.maxX);
+      const dNorth = Math.abs(pz - LAGOON_CURB.minZ);
+      const dSouth = Math.abs(pz - LAGOON_CURB.maxZ);
+      const minD = Math.min(dWest, dEast, dNorth, dSouth);
+
+      if (minD === dWest) {
+        seatX = LAGOON_CURB.minX + 0.35;
+        seatZ = THREE.MathUtils.clamp(pz, LAGOON_CURB.minZ + 1.8, LAGOON_CURB.maxZ - 1.8);
+        exitX = LAGOON_CURB.minX - 0.85;
+        exitZ = seatZ;
+        forwardX = 1;
+        forwardZ = 0;
+      } else if (minD === dEast) {
+        seatX = LAGOON_CURB.maxX - 0.35;
+        seatZ = THREE.MathUtils.clamp(pz, LAGOON_CURB.minZ + 1.8, LAGOON_CURB.maxZ - 1.8);
+        exitX = LAGOON_CURB.maxX + 0.85;
+        exitZ = seatZ;
+        forwardX = -1;
+        forwardZ = 0;
+      } else if (minD === dNorth) {
+        seatX = THREE.MathUtils.clamp(px, LAGOON_CURB.minX + 1.8, LAGOON_CURB.maxX - 1.8);
+        seatZ = LAGOON_CURB.minZ + 0.35;
+        exitX = seatX;
+        exitZ = LAGOON_CURB.minZ - 0.85;
+        forwardX = 0;
+        forwardZ = 1;
+      } else {
+        // South bank: keep clear of LAGOON_SHRINE around X = -2
+        let sx = THREE.MathUtils.clamp(px, LAGOON_CURB.minX + 1.8, LAGOON_CURB.maxX - 1.8);
+        if (sx >= -5.2 && sx <= 1.2) {
+          sx = sx < -2 ? -5.6 : 1.6;
+        }
+        seatX = sx;
+        seatZ = LAGOON_CURB.maxZ - 0.35;
+        exitX = sx;
+        exitZ = LAGOON_CURB.maxZ + 0.85;
+        forwardX = 0;
+        forwardZ = -1;
+      }
+    } else if (!teleportIfFar) {
+      return;
+    }
+
+    this.isFishing = true;
+    this.fishingStatus = 'waiting';
+    this.fishingTimer = 2.2 + Math.random() * 2.5;
+    this.fishingMissedMessage = null;
+    this.nearLagoonCached = true;
+
+    this.walkJumpHeight = 0;
+    this.walkVelY = 0;
+    this.walkGrounded = true;
+    this.walkVel.set(0, 0);
+    this.walkPos.set(seatX, 0.38, seatZ);
+    this.fishingExitPos.set(exitX, exitZ);
+
+    this.walkCharYaw = Math.atan2(forwardX, forwardZ);
+    // Position camera behind & slightly angled to show both sitting angler and water bobber
+    this.walkCamYaw = Math.atan2(-forwardX, -forwardZ) + 0.42;
+    this.walkCamPitch = 0.3;
+
+    // Place tackle bucket beside the character along the curb tangent
+    const sideX = -forwardZ;
+    const sideZ = forwardX;
+    this.fishingBucketGroup.position.set(seatX + sideX * 0.78, 0.34, seatZ + sideZ * 0.78);
+    this.fishingBucketGroup.visible = true;
+
+    // Place bobber out on the pond water surface
+    const bx = THREE.MathUtils.clamp(
+      seatX + forwardX * 4.1,
+      LAGOON_CURB.waterMinX,
+      LAGOON_CURB.waterMaxX,
+    );
+    const bz = THREE.MathUtils.clamp(
+      seatZ + forwardZ * 4.1,
+      LAGOON_CURB.waterMinZ,
+      LAGOON_CURB.waterMaxZ,
+    );
+    this.fishingBobberBase.set(bx, 0.38, bz);
+    this.fishingBobberGroup.position.copy(this.fishingBobberBase);
+    this.fishingBobberGroup.visible = true;
+    this.fishingLine.visible = true;
+    this.fishingRippleRing.visible = true;
+    this.caughtFishGroup.visible = false;
+
+    this.studentRig.root.position.copy(this.walkPos);
+    this.studentRig.root.rotation.y = this.walkCharYaw;
+    this.emitFishingState();
+  }
+
+  public stopFishing() {
+    if (!this.isFishing) return;
+    this.isFishing = false;
+    this.fishingStatus = 'idle';
+    this.fishingMissedMessage = null;
+    this.fishingBucketGroup.visible = false;
+    this.fishingBobberGroup.visible = false;
+    this.fishingLine.visible = false;
+    this.fishingRippleRing.visible = false;
+    this.caughtFishGroup.visible = false;
+
+    const safe = this.resolveWalkCollisions(this.fishingExitPos.x, this.fishingExitPos.y);
+    this.walkPos.set(safe.x, this.getGroundHeightAt(safe.x, safe.z), safe.z);
+    this.walkVel.set(0, 0);
+    this.studentRig.root.position.copy(this.walkPos);
+    this.nearLagoonCached = this.computeNearLagoon(safe.x, safe.z);
+    this.emitFishingState();
+  }
+
+  public reelFishing() {
+    if (!this.hasWebGL || !this.walkMode || !this.isFishing) return;
+    if (this.fishingStatus === 'biting') {
+      // Pick weighted random fish from Sukhothai pond pool
+      let totalWeight = 0;
+      for (const sp of FISH_SPECIES_POOL) totalWeight += sp.weight;
+      let roll = Math.random() * totalWeight;
+      let picked = FISH_SPECIES_POOL[0];
+      for (const sp of FISH_SPECIES_POOL) {
+        roll -= sp.weight;
+        if (roll <= 0) {
+          picked = sp;
+          break;
+        }
+      }
+      const sizeCm = Math.round(
+        picked.minCm + Math.random() * (picked.maxCm - picked.minCm),
+      );
+      this.fishingPendingCatch = {
+        nameTh: picked.nameTh,
+        sizeCm,
+        rarity: picked.rarity,
+        colorHex: picked.colorHex,
+      };
+      this.fishingCaughtCount += 1;
+      this.fishingMissedMessage = null;
+      this.fishingStatus = 'reeling';
+      this.fishingTimer = 0.72;
+      this.caughtFishMat.color.setHex(picked.colorHex);
+      const scaleSize = THREE.MathUtils.clamp(0.65 + (sizeCm - 18) / 65, 0.65, 1.55);
+      this.caughtFishGroup.scale.setScalar(scaleSize);
+      this.caughtFishGroup.visible = true;
+      this.emitFishingState();
+    } else if (this.fishingStatus === 'waiting') {
+      this.fishingMissedMessage = 'ยังไม่มีปลากินเบ็ด รอให้ทุ่นกระตุกก่อนนะ';
+      this.fishingTimer = 2.0 + Math.random() * 2.2;
+      this.emitFishingState();
     }
   }
 
   public setStudentGender(gender: StudentGender) {
     this.studentGender = gender;
-    this.studentRig?.setGender(gender);
+    const match = STUDENT_CHARACTER_PRESETS.find((p) => p.id === this.characterPresetId);
+    if (!match || match.gender !== gender) {
+      this.characterPresetId = gender === 'female' ? 'female_1' : 'male_1';
+    }
+    this.studentRig?.setPresetId(this.characterPresetId);
+  }
+
+  public setStudentCharacter(presetId: string) {
+    const preset = STUDENT_CHARACTER_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      this.characterPresetId = preset.id;
+      this.studentGender = preset.gender;
+      this.studentRig?.setPresetId(preset.id);
+    }
+  }
+
+  public triggerWalkJump() {
+    if (!this.hasWebGL || !this.walkMode) return;
+    if (this.isFishing) {
+      if (this.fishingStatus === 'biting') this.reelFishing();
+      return;
+    }
+    if (this.walkGrounded) {
+      this.walkVelY = 10.2;
+      this.walkGrounded = false;
+    }
   }
 
   public setWalkJoystick(x: number, y: number) {
@@ -1756,6 +2198,9 @@ export class CampusScene {
 
   public teleportStudentNearBuilding(id: string | null) {
     if (!this.hasWebGL) return;
+    if (this.isFishing) {
+      this.stopFishing();
+    }
     let tx = -2;
     let tz = 102;
     let faceTargetX = -2;
@@ -1822,6 +2267,9 @@ export class CampusScene {
     const safe = this.resolveWalkCollisions(tx, tz);
     this.walkPos.set(safe.x, this.getGroundHeightAt(safe.x, safe.z), safe.z);
     this.walkVel.set(0, 0);
+    this.walkJumpHeight = 0;
+    this.walkVelY = 0;
+    this.walkGrounded = true;
 
     const lookDx = faceTargetX - this.walkPos.x;
     const lookDz = faceTargetZ - this.walkPos.z;
@@ -1871,6 +2319,7 @@ export class CampusScene {
 
     if (floor !== null) {
       if (this.walkMode) {
+        if (this.isFishing) this.stopFishing();
         this.walkMode = false;
         this.studentRig.root.visible = false;
         this.controls.enabled = true;
@@ -1900,6 +2349,7 @@ export class CampusScene {
 
     if (this.walkMode) {
       if (id === null) {
+        if (this.isFishing) this.stopFishing();
         this.walkMode = false;
         this.studentRig.root.visible = false;
         this.controls.enabled = true;
@@ -2176,6 +2626,34 @@ export class CampusScene {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (
+        this.walkMode &&
+        (e.code === 'Space' ||
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight')
+      ) {
+        e.preventDefault();
+      }
+      if (this.walkMode && e.code === 'Space' && !e.repeat) {
+        if (this.isFishing) {
+          this.reelFishing();
+        } else {
+          this.triggerWalkJump();
+        }
+      }
+      if (this.walkMode && e.code === 'KeyF' && !e.repeat) {
+        if (this.isFishing) {
+          if (this.fishingStatus === 'biting') {
+            this.reelFishing();
+          } else {
+            this.stopFishing();
+          }
+        } else if (this.nearLagoonCached) {
+          this.startFishing(false);
+        }
+      }
       this.walkKeys[e.code] = true;
     };
 
@@ -2697,63 +3175,225 @@ export class CampusScene {
         inputY /= mag;
       }
 
-      const isSprinting =
-        this.walkSprinting ||
-        Boolean(this.walkKeys['ShiftLeft'] || this.walkKeys['ShiftRight']) ||
-        mag > 0.88;
-      const topSpeed = isSprinting ? 10.6 : 5.8;
-
       const sinCam = Math.sin(this.walkCamYaw);
       const cosCam = Math.cos(this.walkCamYaw);
-      // Camera forward horizontal vector = (-sinCam, -cosCam); right vector = (cosCam, -sinCam)
-      const moveX = inputY * -sinCam + inputX * cosCam;
-      const moveZ = inputY * -cosCam + inputX * -sinCam;
 
-      const desiredVx = moveX * topSpeed;
-      const desiredVz = moveZ * topSpeed;
-      this.walkVel.x = THREE.MathUtils.damp(this.walkVel.x, desiredVx, 11, delta);
-      this.walkVel.y = THREE.MathUtils.damp(this.walkVel.y, desiredVz, 11, delta);
+      if (this.isFishing) {
+        // Pressing any directional key or moving joystick stands the angler back up smoothly
+        if (mag > 0.25) {
+          this.stopFishing();
+        } else {
+          this.fishingTimer -= delta;
 
-      const nextX = this.walkPos.x + this.walkVel.x * delta;
-      const nextZ = this.walkPos.z + this.walkVel.y * delta;
-      const resolved = this.resolveWalkCollisions(nextX, nextZ);
-      this.walkPos.x = resolved.x;
-      this.walkPos.z = resolved.z;
-      this.walkPos.y = this.getGroundHeightAt(resolved.x, resolved.z);
+          if (this.fishingStatus === 'waiting') {
+            if (this.fishingTimer <= 0) {
+              this.fishingStatus = 'biting';
+              this.fishingTimer = 2.8;
+              this.fishingMissedMessage = null;
+              this.emitFishingState();
+            }
+          } else if (this.fishingStatus === 'biting') {
+            if (this.fishingTimer <= 0) {
+              this.fishingStatus = 'waiting';
+              this.fishingTimer = 2.2 + Math.random() * 2.4;
+              this.fishingMissedMessage = 'ปลาหลุดไปแล้ว! รอจังหวะถัดไปนะ';
+              this.emitFishingState();
+            }
+          } else if (this.fishingStatus === 'reeling') {
+            if (this.fishingTimer <= 0) {
+              this.fishingStatus = 'caught';
+              this.fishingLastCatch = this.fishingPendingCatch;
+              this.fishingPendingCatch = null;
+              this.fishingTimer = 2.4;
+              this.caughtFishGroup.visible = false;
+              this.emitFishingState();
+            }
+          } else if (this.fishingStatus === 'caught') {
+            if (this.fishingTimer <= 0) {
+              this.fishingStatus = 'waiting';
+              this.fishingTimer = 2.4 + Math.random() * 2.6;
+              this.emitFishingState();
+            }
+          }
 
-      const moveSpeed = Math.hypot(this.walkVel.x, this.walkVel.y);
-      if (moveSpeed > 0.22) {
-        const targetCharYaw = Math.atan2(this.walkVel.x, this.walkVel.y);
-        const yawDiff = Math.atan2(
-          Math.sin(targetCharYaw - this.walkCharYaw),
-          Math.cos(targetCharYaw - this.walkCharYaw),
-        );
-        this.walkCharYaw += yawDiff * Math.min(1, delta * 12);
+          // Animate 3D bobber & water ripple
+          if (this.fishingStatus === 'biting') {
+            const plunge = Math.abs(Math.sin(elapsed * 22)) * 0.1;
+            this.fishingBobberGroup.position.set(
+              this.fishingBobberBase.x + Math.sin(elapsed * 30) * 0.09,
+              0.27 + plunge,
+              this.fishingBobberBase.z + Math.cos(elapsed * 26) * 0.09,
+            );
+            const rp = (elapsed * 2.4) % 1;
+            this.fishingRippleRing.position.set(
+              this.fishingBobberBase.x,
+              0.4,
+              this.fishingBobberBase.z,
+            );
+            this.fishingRippleRing.scale.setScalar(0.9 + rp * 2.4);
+            this.fishingRippleMat.opacity = (1 - rp) * 0.72;
+          } else if (this.fishingStatus === 'reeling') {
+            const prog = THREE.MathUtils.clamp(1 - this.fishingTimer / 0.72, 0, 1);
+            const arcY = Math.sin(prog * Math.PI) * 2.2;
+            const fx = THREE.MathUtils.lerp(this.fishingBobberBase.x, this.walkPos.x, prog);
+            const fz = THREE.MathUtils.lerp(this.fishingBobberBase.z, this.walkPos.z, prog);
+            const fy = THREE.MathUtils.lerp(0.35, 1.35, prog) + arcY;
+            this.caughtFishGroup.position.set(fx, fy, fz);
+            this.caughtFishGroup.rotation.y = Math.atan2(
+              this.walkPos.x - this.fishingBobberBase.x,
+              this.walkPos.z - this.fishingBobberBase.z,
+            );
+            this.caughtFishGroup.rotation.x = Math.cos(prog * Math.PI) * -0.7;
+            this.caughtFishTailPivot.rotation.y = Math.sin(elapsed * 28) * 0.5;
+            this.fishingBobberGroup.position.set(fx, fy + 0.25, fz);
+            this.fishingRippleMat.opacity = 0;
+          } else {
+            this.fishingBobberGroup.position.set(
+              this.fishingBobberBase.x,
+              0.38 + Math.sin(elapsed * 2.8) * 0.024,
+              this.fishingBobberBase.z,
+            );
+            const rp = (elapsed * 0.65) % 1;
+            this.fishingRippleRing.position.set(
+              this.fishingBobberBase.x,
+              0.395,
+              this.fishingBobberBase.z,
+            );
+            this.fishingRippleRing.scale.setScalar(0.6 + rp * 1.3);
+            this.fishingRippleMat.opacity = (1 - rp) * 0.36;
+          }
+
+          const pose: FishingPose =
+            this.fishingStatus === 'reeling' || this.fishingStatus === 'caught'
+              ? 'reeling'
+              : this.fishingStatus === 'biting'
+                ? 'biting'
+                : 'waiting';
+
+          this.studentRig.root.position.copy(this.walkPos);
+          this.studentRig.root.rotation.y = this.walkCharYaw;
+          this.studentRig.animate(elapsed, 0, 10.6, false, 0, 0, pose);
+
+          // Update fishing line from live rod tip to bobber
+          this.studentRig.getFishingRodTipWorldPos(_rodTipVec);
+          this.fishingLineAttr.setXYZ(0, _rodTipVec.x, _rodTipVec.y, _rodTipVec.z);
+          this.fishingLineAttr.setXYZ(
+            1,
+            this.fishingBobberGroup.position.x,
+            this.fishingBobberGroup.position.y + 0.16,
+            this.fishingBobberGroup.position.z,
+          );
+          this.fishingLineAttr.needsUpdate = true;
+
+          // Smooth camera around seated lakeside angler
+          const horizDist = Math.cos(this.walkCamPitch) * this.walkCamDist;
+          const vertDist = Math.sin(this.walkCamPitch) * this.walkCamDist;
+          _walkCamIdealLook.set(this.walkPos.x, this.walkPos.y + 0.95, this.walkPos.z);
+          _walkCamIdealPos.set(
+            this.walkPos.x + sinCam * horizDist,
+            Math.max(this.walkPos.y + 0.7, this.walkPos.y + 1.0 + vertDist),
+            this.walkPos.z + cosCam * horizDist,
+          );
+
+          this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _walkCamIdealPos.x, 7.5, delta);
+          this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _walkCamIdealPos.y, 7.5, delta);
+          this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _walkCamIdealPos.z, 7.5, delta);
+          this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _walkCamIdealLook.x, 10, delta);
+          this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _walkCamIdealLook.y, 10, delta);
+          this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _walkCamIdealLook.z, 10, delta);
+          this.camera.lookAt(this.controls.target);
+        }
       }
 
-      this.studentRig.root.position.copy(this.walkPos);
-      this.studentRig.root.rotation.y = this.walkCharYaw;
-      this.studentRig.animate(elapsed, moveSpeed, 10.6);
+      if (!this.isFishing) {
+        const isSprinting =
+          this.walkSprinting ||
+          Boolean(this.walkKeys['ShiftLeft'] || this.walkKeys['ShiftRight']) ||
+          mag > 0.88;
+        const topSpeed = isSprinting ? 10.6 : 5.8;
 
-      // Update 3rd-person follow camera smoothly (no sudden snap)
-      const horizDist = Math.cos(this.walkCamPitch) * this.walkCamDist;
-      const vertDist = Math.sin(this.walkCamPitch) * this.walkCamDist;
+        // Camera forward horizontal vector = (-sinCam, -cosCam); right vector = (cosCam, -sinCam)
+        const moveX = inputY * -sinCam + inputX * cosCam;
+        const moveZ = inputY * -cosCam + inputX * -sinCam;
 
-      _walkCamIdealLook.set(this.walkPos.x, this.walkPos.y + 1.55, this.walkPos.z);
-      _walkCamIdealPos.set(
-        this.walkPos.x + sinCam * horizDist,
-        Math.max(this.walkPos.y + 0.65, this.walkPos.y + 1.4 + vertDist),
-        this.walkPos.z + cosCam * horizDist,
-      );
+        const desiredVx = moveX * topSpeed;
+        const desiredVz = moveZ * topSpeed;
+        this.walkVel.x = THREE.MathUtils.damp(this.walkVel.x, desiredVx, 11, delta);
+        this.walkVel.y = THREE.MathUtils.damp(this.walkVel.y, desiredVz, 11, delta);
 
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _walkCamIdealPos.x, 8.5, delta);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _walkCamIdealPos.y, 8.5, delta);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _walkCamIdealPos.z, 8.5, delta);
+        const nextX = this.walkPos.x + this.walkVel.x * delta;
+        const nextZ = this.walkPos.z + this.walkVel.y * delta;
+        const resolved = this.resolveWalkCollisions(nextX, nextZ);
 
-      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _walkCamIdealLook.x, 12, delta);
-      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _walkCamIdealLook.y, 12, delta);
-      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _walkCamIdealLook.z, 12, delta);
-      this.camera.lookAt(this.controls.target);
+        // Jump physics (Spacebar / touch jump button)
+        if (this.walkKeys['Space'] && this.walkGrounded) {
+          this.walkVelY = 10.2;
+          this.walkGrounded = false;
+        }
+        if (!this.walkGrounded || this.walkJumpHeight > 0) {
+          this.walkVelY -= 26.0 * delta;
+          this.walkJumpHeight += this.walkVelY * delta;
+          if (this.walkJumpHeight <= 0) {
+            this.walkJumpHeight = 0;
+            this.walkVelY = 0;
+            this.walkGrounded = true;
+          }
+        }
+
+        const groundY = this.getGroundHeightAt(resolved.x, resolved.z);
+        this.walkPos.x = resolved.x;
+        this.walkPos.z = resolved.z;
+        this.walkPos.y = groundY + this.walkJumpHeight;
+
+        const moveSpeed = Math.hypot(this.walkVel.x, this.walkVel.y);
+        if (moveSpeed > 0.22) {
+          const targetCharYaw = Math.atan2(this.walkVel.x, this.walkVel.y);
+          const yawDiff = Math.atan2(
+            Math.sin(targetCharYaw - this.walkCharYaw),
+            Math.cos(targetCharYaw - this.walkCharYaw),
+          );
+          this.walkCharYaw += yawDiff * Math.min(1, delta * 12);
+        }
+
+        const nearNow = this.computeNearLagoon(resolved.x, resolved.z);
+        if (nearNow !== this.nearLagoonCached) {
+          this.nearLagoonCached = nearNow;
+          this.emitFishingState();
+        }
+
+        this.studentRig.root.position.copy(this.walkPos);
+        this.studentRig.root.rotation.y = this.walkCharYaw;
+        this.studentRig.animate(
+          elapsed,
+          moveSpeed,
+          10.6,
+          !this.walkGrounded,
+          this.walkVelY,
+          this.walkJumpHeight,
+          'none',
+        );
+
+        // Update 3rd-person follow camera smoothly (tracks jump softly without jarring bobbing)
+        const horizDist = Math.cos(this.walkCamPitch) * this.walkCamDist;
+        const vertDist = Math.sin(this.walkCamPitch) * this.walkCamDist;
+        const camFollowY = groundY + this.walkJumpHeight * 0.65;
+
+        _walkCamIdealLook.set(this.walkPos.x, camFollowY + 1.55, this.walkPos.z);
+        _walkCamIdealPos.set(
+          this.walkPos.x + sinCam * horizDist,
+          Math.max(camFollowY + 0.65, camFollowY + 1.4 + vertDist),
+          this.walkPos.z + cosCam * horizDist,
+        );
+
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _walkCamIdealPos.x, 8.5, delta);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _walkCamIdealPos.y, 8.5, delta);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _walkCamIdealPos.z, 8.5, delta);
+
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _walkCamIdealLook.x, 12, delta);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _walkCamIdealLook.y, 12, delta);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _walkCamIdealLook.z, 12, delta);
+        this.camera.lookAt(this.controls.target);
+      }
     } else {
       this.controls.update();
     }
