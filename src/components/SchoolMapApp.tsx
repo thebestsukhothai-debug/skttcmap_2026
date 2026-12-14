@@ -16,6 +16,8 @@ import {
   Gauge,
   Layers,
   MapPin,
+  Maximize2,
+  Minimize2,
   Moon,
   Navigation,
   RefreshCw,
@@ -195,6 +197,9 @@ export default function SchoolMapApp() {
   });
   const [showTodayDetail, setShowTodayDetail] = useState<boolean>(false);
   const [devCreditExpanded, setDevCreditExpanded] = useState<boolean>(false);
+  const appRootRef = useRef<HTMLDivElement | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
+  const [isImmersiveExpanded, setIsImmersiveExpanded] = useState<boolean>(false);
 
   const weatherAudioRef = useRef<WeatherAudioEngine | null>(null);
   const [weatherData, setWeatherData] = useState<SukhothaiWeatherData | null>(null);
@@ -464,6 +469,73 @@ export default function SchoolMapApp() {
     });
   }, []);
 
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const active = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      setIsNativeFullscreen(active);
+      if (active) {
+        setIsImmersiveExpanded(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const isExpandedView = isNativeFullscreen || isImmersiveExpanded;
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = (appRootRef.current ?? document.documentElement) as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      try {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } catch {
+        // Ignore browser exit errors
+      }
+      setIsNativeFullscreen(false);
+      setIsImmersiveExpanded(false);
+      return;
+    }
+
+    if (isImmersiveExpanded) {
+      setIsImmersiveExpanded(false);
+      return;
+    }
+
+    setWeatherPanelOpen(false);
+    setAirPanelOpen(false);
+    setTimePanelOpen(false);
+
+    try {
+      if (rootEl.requestFullscreen) {
+        await rootEl.requestFullscreen();
+        return;
+      }
+      if (rootEl.webkitRequestFullscreen) {
+        await rootEl.webkitRequestFullscreen();
+        return;
+      }
+    } catch {
+      // Fallback to immersive full-viewport mode (e.g. iOS Safari or restricted iframe)
+    }
+    setIsImmersiveExpanded(true);
+  }, [isImmersiveExpanded]);
+
   const handleUpdateLabels = useCallback((snapshots: ProjectedLabel[]) => {
     for (let i = 0; i < snapshots.length; i++) {
       const snap = snapshots[i];
@@ -601,7 +673,14 @@ export default function SchoolMapApp() {
     !contextLost && !anyRightPopoverOpen && !rightHintDismissed && hintPhase !== 'hidden';
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-sky-200">
+    <div
+      ref={appRootRef}
+      className={`overflow-hidden bg-sky-200 ${
+        isImmersiveExpanded
+          ? 'fixed inset-0 z-50 w-screen h-[100dvh]'
+          : 'relative w-screen h-[100dvh]'
+      }`}
+    >
       {/* Dedicated Three.js Canvas Mount Container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
@@ -685,8 +764,8 @@ export default function SchoolMapApp() {
         })}
       </div>
 
-      {/* Left Collapsible Building & Department Navigation */}
-      {!sidebarOpen ? (
+      {/* Left Collapsible Building & Department Navigation (hidden during immersive fallback mode) */}
+      {isImmersiveExpanded ? null : !sidebarOpen ? (
         <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
           <div className="flex items-center gap-1 sm:gap-2">
             <button
@@ -911,7 +990,35 @@ export default function SchoolMapApp() {
         </aside>
       )}
 
+      {/* Immersive Full-Viewport Floating Exit & Walk Toggle (for iOS / fallback mode) */}
+      {isImmersiveExpanded && (
+        <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-30 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleToggleWalkMode}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border shadow-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+              walkMode
+                ? 'bg-blue-600 text-white border-blue-400'
+                : panelSurface
+            }`}
+          >
+            <Footprints className={`w-3.5 h-3.5 shrink-0 ${walkMode ? 'text-amber-300' : 'text-blue-500'}`} />
+            <span>{walkMode ? 'ออกโหมดเดิน' : 'เดินสำรวจ'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleFullscreen()}
+            aria-label="ย่อออกจากเต็มหน้าจอ"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white border border-blue-400 shadow-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+            <span>ย่อหน้าจอ</span>
+          </button>
+        </div>
+      )}
+
       {/* Right-Side Compact Weather + PM 2.5 + Time Control & Quick Tools */}
+      {!isImmersiveExpanded && (
       <div
         className={`absolute top-3 right-3 sm:top-4 sm:right-4 flex flex-col items-end gap-1.5 sm:gap-2 ${
           anyRightPopoverOpen ? 'z-30' : 'z-20'
@@ -1595,9 +1702,31 @@ export default function SchoolMapApp() {
           </div>
         )}
 
-        {/* Slim Secondary Tools (Hide Labels + Compass) — auto-collapsed when popover is open */}
+        {/* Slim Secondary Tools (Fullscreen on Mobile/Tablet + Hide Labels + Compass) — auto-collapsed when popover is open */}
         {!anyRightPopoverOpen && (
           <div className="flex items-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => void handleToggleFullscreen()}
+              aria-pressed={isExpandedView}
+              title={isExpandedView ? 'ย่อออกจากเต็มหน้าจอ' : 'ขยายเต็มหน้าจอ (แท็บเล็ต / มือถือ)'}
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl border shadow-md text-[11px] sm:text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                isExpandedView ? '' : 'xl:hidden '
+              }${
+                isExpandedView
+                  ? 'bg-blue-600 text-white border-blue-400 hover:bg-blue-700'
+                  : panelSurface
+              }`}
+            >
+              {isExpandedView ? (
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 shrink-0 text-blue-500" />
+              )}
+              <span className="sm:hidden">{isExpandedView ? 'ย่อจอ' : 'เต็มจอ'}</span>
+              <span className="hidden sm:inline">{isExpandedView ? 'ย่อหน้าจอ' : 'เต็มหน้าจอ'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowLabels((v) => !v)}
@@ -1669,6 +1798,7 @@ export default function SchoolMapApp() {
           </div>
         )}
       </div>
+      )}
 
       {/* Selected Building Detail Card (Bottom Center) */}
       {selectedBuilding && (
@@ -2391,8 +2521,8 @@ export default function SchoolMapApp() {
         </>
       )}
 
-      {/* Subtle Bottom-Left Developer Credit (auto-hides when sidebar, walk joystick, or detail card is active) */}
-      {!contextLost && !sidebarOpen && !walkMode && !selectedBuilding && (
+      {/* Subtle Bottom-Left Developer Credit (auto-hides when sidebar, walk joystick, immersive mode, or detail card is active) */}
+      {!contextLost && !sidebarOpen && !walkMode && !selectedBuilding && !isImmersiveExpanded && (
         <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-10 max-w-[calc(100vw-1.5rem)]">
           {/* Desktop / Tablet: Slim subtle one-line watermark card */}
           <div
@@ -2424,7 +2554,7 @@ export default function SchoolMapApp() {
       )}
 
       {/* Compact Bottom-Right Visitor Counter & Controls Guide */}
-      {!contextLost && !selectedBuilding && (
+      {!contextLost && !selectedBuilding && !isImmersiveExpanded && (
         <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-10 flex flex-col items-end gap-1.5">
           {!walkMode && (
             <button

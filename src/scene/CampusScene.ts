@@ -2674,7 +2674,16 @@ export class CampusScene {
       this.callbacks.onContextLost?.(false);
     };
 
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            onResize();
+          })
+        : null;
+    ro?.observe(this.container);
+
     window.addEventListener('resize', onResize);
+    document.addEventListener('fullscreenchange', onResize);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -2688,7 +2697,9 @@ export class CampusScene {
 
     this.disposables.push({
       dispose: () => {
+        ro?.disconnect();
         window.removeEventListener('resize', onResize);
+        document.removeEventListener('fullscreenchange', onResize);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', onBlur);
