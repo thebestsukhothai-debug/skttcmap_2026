@@ -230,6 +230,8 @@ export const STUDENT_CHARACTER_PRESETS: StudentCharacterPreset[] = [
 
 export type FishingPose = 'none' | 'waiting' | 'biting' | 'reeling';
 
+export type PenaltyActionPose = 'none' | 'ready' | 'windup' | 'followthrough' | 'celebrate';
+
 export interface StudentCharacterRig {
   root: THREE.Group;
   setPresetId: (presetId: string) => void;
@@ -243,6 +245,7 @@ export interface StudentCharacterRig {
     velY?: number,
     jumpHeight?: number,
     fishingPose?: FishingPose,
+    penaltyPose?: PenaltyActionPose,
   ) => void;
   dispose: () => void;
 }
@@ -1074,6 +1077,7 @@ export function buildStudentCharacter(initialPresetOrGender: string | StudentGen
       velY = 0,
       jumpHeight = 0,
       fishingPose: FishingPose = 'none',
+      penaltyPose: PenaltyActionPose = 'none',
     ) => {
       const entry = rigMap.get(currentPresetId);
       if (!entry) return;
@@ -1129,6 +1133,68 @@ export function buildStudentCharacter(initialPresetOrGender: string | StudentGen
       }
 
       fishingRodGroup.visible = false;
+
+      if (penaltyPose !== 'none') {
+        const hopY = penaltyPose === 'celebrate' ? Math.abs(Math.sin(elapsed * 9.5)) * 0.34 : 0;
+        groundShadow.position.y = -hopY + 0.025;
+        groundShadow.scale.setScalar(Math.max(0.55, 1 - hopY * 0.22));
+        shadowMat.opacity = Math.max(0.14, 0.28 - hopY * 0.12);
+
+        if (penaltyPose === 'windup') {
+          limbs.bodyGroup.position.y = THREE.MathUtils.lerp(limbs.bodyGroup.position.y, 0.02, 0.35);
+          limbs.bodyGroup.rotation.x = THREE.MathUtils.lerp(limbs.bodyGroup.rotation.x, 0.12, 0.35);
+          limbs.legL.rotation.x = THREE.MathUtils.lerp(limbs.legL.rotation.x, -0.24, 0.4);
+          limbs.legR.rotation.x = THREE.MathUtils.lerp(limbs.legR.rotation.x, 0.88, 0.45);
+          limbs.armL.rotation.x = THREE.MathUtils.lerp(limbs.armL.rotation.x, -0.62, 0.38);
+          limbs.armL.rotation.z = THREE.MathUtils.lerp(limbs.armL.rotation.z, -0.34, 0.35);
+          limbs.armR.rotation.x = THREE.MathUtils.lerp(limbs.armR.rotation.x, 0.45, 0.38);
+          limbs.armR.rotation.z = THREE.MathUtils.lerp(limbs.armR.rotation.z, 0.32, 0.35);
+          limbs.headGroup.rotation.y = 0;
+        } else if (penaltyPose === 'followthrough') {
+          limbs.bodyGroup.position.y = THREE.MathUtils.lerp(limbs.bodyGroup.position.y, 0.03, 0.4);
+          limbs.bodyGroup.rotation.x = THREE.MathUtils.lerp(limbs.bodyGroup.rotation.x, -0.08, 0.4);
+          limbs.legL.rotation.x = THREE.MathUtils.lerp(limbs.legL.rotation.x, 0.24, 0.42);
+          limbs.legR.rotation.x = THREE.MathUtils.lerp(limbs.legR.rotation.x, -1.08, 0.48);
+          limbs.armL.rotation.x = THREE.MathUtils.lerp(limbs.armL.rotation.x, 0.52, 0.38);
+          limbs.armL.rotation.z = THREE.MathUtils.lerp(limbs.armL.rotation.z, -0.38, 0.35);
+          limbs.armR.rotation.x = THREE.MathUtils.lerp(limbs.armR.rotation.x, -0.58, 0.38);
+          limbs.armR.rotation.z = THREE.MathUtils.lerp(limbs.armR.rotation.z, 0.14, 0.35);
+          limbs.headGroup.rotation.y = 0;
+        } else if (penaltyPose === 'celebrate') {
+          const wave = Math.sin(elapsed * 14) * 0.15;
+          limbs.bodyGroup.position.y = hopY;
+          limbs.bodyGroup.rotation.x = THREE.MathUtils.lerp(limbs.bodyGroup.rotation.x, -0.05, 0.25);
+          limbs.legL.rotation.x = -hopY * 1.1;
+          limbs.legR.rotation.x = hopY * 0.85;
+          limbs.armL.rotation.x = THREE.MathUtils.lerp(limbs.armL.rotation.x, -2.65, 0.35);
+          limbs.armR.rotation.x = THREE.MathUtils.lerp(limbs.armR.rotation.x, -2.65, 0.35);
+          limbs.armL.rotation.z = -0.38 + wave;
+          limbs.armR.rotation.z = 0.38 - wave;
+          limbs.headGroup.rotation.y = Math.sin(elapsed * 7) * 0.16;
+        } else {
+          // 'ready' athletic penalty stance
+          const sway = Math.sin(elapsed * 3.1);
+          limbs.bodyGroup.position.y = THREE.MathUtils.lerp(limbs.bodyGroup.position.y, sway * 0.018, 0.25);
+          limbs.bodyGroup.rotation.x = THREE.MathUtils.lerp(limbs.bodyGroup.rotation.x, 0.07, 0.25);
+          limbs.legL.rotation.x = THREE.MathUtils.lerp(limbs.legL.rotation.x, -0.16, 0.25);
+          limbs.legR.rotation.x = THREE.MathUtils.lerp(limbs.legR.rotation.x, 0.22, 0.25);
+          limbs.armL.rotation.x = THREE.MathUtils.lerp(limbs.armL.rotation.x, -0.22, 0.25);
+          limbs.armL.rotation.z = THREE.MathUtils.lerp(limbs.armL.rotation.z, -0.22, 0.25);
+          limbs.armR.rotation.x = THREE.MathUtils.lerp(limbs.armR.rotation.x, 0.18, 0.25);
+          limbs.armR.rotation.z = THREE.MathUtils.lerp(limbs.armR.rotation.z, 0.22, 0.25);
+          limbs.headGroup.rotation.y = THREE.MathUtils.lerp(limbs.headGroup.rotation.y, 0, 0.25);
+        }
+
+        if (limbs.ponytailPivot) {
+          limbs.ponytailPivot.rotation.x = 0.12 + hopY * 0.6;
+          limbs.ponytailPivot.rotation.z = 0;
+        }
+        if (limbs.skirtPivot) {
+          limbs.skirtPivot.rotation.x = 0.04;
+          limbs.skirtPivot.rotation.z = 0;
+        }
+        return;
+      }
 
       // Keep grounded contact shadow projected cleanly onto campus pavement/grass below jumping character
       groundShadow.position.y = -jumpHeight + 0.025;

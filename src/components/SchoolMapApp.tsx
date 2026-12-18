@@ -27,6 +27,8 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Target,
+  Trophy,
   User,
   Users,
   Volume2,
@@ -43,6 +45,7 @@ import {
 import {
   CampusScene,
   FishingState,
+  PenaltyState,
   ProjectedLabel,
   STUDENT_CHARACTER_PRESETS,
   StudentGender,
@@ -61,6 +64,11 @@ import {
   getAirQualityUiMeta,
   SukhothaiAirQualityData,
 } from '../services/airQualityService';
+
+declare const __APP_VERSION__: string | undefined;
+
+const APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'version.1.261218';
 
 const CATEGORY_TABS: Array<{ id: CampusCategory; label: string }> = [
   { id: 'all', label: 'ทั้งหมด' },
@@ -179,6 +187,17 @@ export default function SchoolMapApp() {
     caughtCount: 0,
     lastCatch: null,
     missedMessage: null,
+  });
+  const [penaltyState, setPenaltyState] = useState<PenaltyState>({
+    nearGoal: null,
+    isPlaying: false,
+    goalSide: 'north',
+    status: 'idle',
+    aimNormalized: 0,
+    goalsScored: 0,
+    attempts: 0,
+    streak: 0,
+    lastOutcomeMessage: null,
   });
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const joystickPadRef = useRef<HTMLDivElement | null>(null);
@@ -577,6 +596,9 @@ export default function SchoolMapApp() {
         },
         onFishingChange: (st) => {
           setFishingState(st);
+        },
+        onPenaltyChange: (st) => {
+          setPenaltyState(st);
         },
       });
       sceneRef.current = campusScene;
@@ -2053,6 +2075,20 @@ export default function SchoolMapApp() {
                   <span>ไปนั่งตกปลาริมสระใหญ่</span>
                 </button>
               )}
+              {selectedBuilding.id === 'R' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalkMode(true);
+                    setSelectedId(null);
+                    sceneRef.current?.startPenaltyGame('north');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer transition-colors"
+                >
+                  <Target className="w-3.5 h-3.5" />
+                  <span>เล่นเตะฟุตบอลยิงลูกโทษ</span>
+                </button>
+              )}
               {walkMode && (
                 <button
                   type="button"
@@ -2111,7 +2147,7 @@ export default function SchoolMapApp() {
       {walkMode && !contextLost && (
         <>
           {/* Virtual Touch Thumbstick (Bottom-Left) */}
-          {!sidebarOpen && (
+          {!sidebarOpen && !penaltyState.isPlaying && (
             <div className="absolute bottom-4 left-4 z-20 flex flex-col items-center gap-1.5 select-none">
               <div
                 ref={joystickPadRef}
@@ -2347,6 +2383,64 @@ export default function SchoolMapApp() {
                 </div>
               )}
 
+              {/* Penalty Shootout Status, Scoreboard & Goal Celebration Banner */}
+              {(penaltyState.isPlaying || (penaltyState.nearGoal !== null && !fishingState.isSitting)) &&
+                !charPickerOpen && (
+                  <div
+                    className={`flex flex-wrap items-center justify-center gap-2 px-3.5 py-2 rounded-2xl border shadow-xl text-xs font-medium ${
+                      penaltyState.isPlaying && penaltyState.status === 'goal'
+                        ? 'bg-emerald-600 text-white border-amber-300'
+                        : penaltyState.isPlaying && penaltyState.status === 'saved'
+                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                          : penaltyState.isPlaying && penaltyState.status === 'missed'
+                            ? 'bg-rose-600 text-white border-rose-400'
+                            : solidPanelSurface
+                    }`}
+                  >
+                    {penaltyState.isPlaying && penaltyState.status === 'goal' ? (
+                      <Trophy className="w-4 h-4 shrink-0 text-amber-300" />
+                    ) : (
+                      <Target className="w-4 h-4 shrink-0 text-emerald-500" />
+                    )}
+
+                    {penaltyState.isPlaying ? (
+                      <>
+                        {penaltyState.status === 'goal' ? (
+                          <span className="font-bold text-sm">
+                            {penaltyState.lastOutcomeMessage ?? 'ยิงเข้าประตู! ยินดีด้วย!'}
+                          </span>
+                        ) : penaltyState.status === 'saved' || penaltyState.status === 'missed' ? (
+                          <span className="font-semibold">
+                            {penaltyState.lastOutcomeMessage}
+                          </span>
+                        ) : (
+                          <span>
+                            เตะจุดโทษ (ประตูฝั่ง{penaltyState.goalSide === 'north' ? 'เหนือ' : 'ใต้'}) ·
+                            เล็ง A/D หรือแตะมุม แล้วกด Space ยิง!
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
+                            penaltyState.status === 'goal'
+                              ? 'bg-amber-300 text-slate-950'
+                              : penaltyState.status === 'saved'
+                                ? 'bg-slate-950/15 text-slate-950'
+                                : penaltyState.status === 'missed'
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-emerald-600 text-white'
+                          }`}
+                        >
+                          ยิงเข้า {penaltyState.goalsScored} ลูก ({penaltyState.attempts} ครั้ง)
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        อยู่หน้าประตูฟุตบอลแล้ว — กด E หรือแตะ &quot;ยิงลูกโทษ&quot;
+                      </span>
+                    )}
+                  </div>
+                )}
+
               {/* Bottom Walk Controls Bar */}
               <div
                 className={`flex flex-wrap items-center justify-end sm:justify-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border shadow-xl ${panelSurface}`}
@@ -2386,7 +2480,101 @@ export default function SchoolMapApp() {
                   />
                 </button>
 
-                {fishingState.isSitting ? (
+                {penaltyState.isPlaying ? (
+                  <>
+                    {/* Aim Direction Quick Presets + Fine Slider */}
+                    <div
+                      className={`flex items-center gap-1 p-1 rounded-xl border ${
+                        timeInfo.isNight
+                          ? 'bg-slate-800/90 border-slate-700'
+                          : 'bg-slate-100 border-slate-200'
+                      }`}
+                    >
+                      {(
+                        [
+                          { label: 'ซ้าย', val: -0.82 },
+                          { label: 'กลาง', val: 0 },
+                          { label: 'ขวา', val: 0.82 },
+                        ] as const
+                      ).map((preset) => {
+                        const isClose = Math.abs(penaltyState.aimNormalized - preset.val) < 0.25;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={(e) => {
+                              e.currentTarget.blur();
+                              sceneRef.current?.setPenaltyAim(preset.val);
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                              isClose
+                                ? 'bg-blue-600 text-white'
+                                : timeInfo.isNight
+                                  ? 'text-slate-300 hover:bg-slate-700'
+                                  : 'text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        value={penaltyState.aimNormalized}
+                        onChange={(e) => {
+                          sceneRef.current?.setPenaltyAim(Number(e.target.value));
+                        }}
+                        aria-label="ปรับทิศทางยิงลูกโทษ"
+                        className="w-16 sm:w-20 accent-blue-600 cursor-pointer mx-1"
+                      />
+                    </div>
+
+                    {/* Shoot / Next Kick Button */}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        sceneRef.current?.shootPenalty();
+                      }}
+                      title="เตะยิงประตู (กด Spacebar)"
+                      className={`flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap shadow-sm ${
+                        penaltyState.status === 'ready'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      <Target className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {penaltyState.status === 'goal' ||
+                        penaltyState.status === 'saved' ||
+                        penaltyState.status === 'missed'
+                          ? 'เตะลูกต่อไป'
+                          : 'ยิงประตู!'}
+                      </span>
+                    </button>
+
+                    {/* Exit Penalty Shootout */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        sceneRef.current?.stopPenaltyGame();
+                      }}
+                      title="ออกจากเกมยิงลูกโทษ (กด E)"
+                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                        timeInfo.isNight
+                          ? 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700'
+                          : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
+                      }`}
+                    >
+                      ออกเกม
+                    </button>
+                  </>
+                ) : fishingState.isSitting ? (
                   <>
                     {/* Reel In Button when Sitting & Fishing */}
                     <button
@@ -2441,6 +2629,23 @@ export default function SchoolMapApp() {
                       <span>กระโดด</span>
                     </button>
 
+                    {/* Penalty Kick Button when near football goal */}
+                    {penaltyState.nearGoal && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          setCharPickerOpen(false);
+                          sceneRef.current?.startPenaltyGame(penaltyState.nearGoal ?? undefined);
+                        }}
+                        title="เล่นเกมเตะฟุตบอลยิงลูกโทษ (กด E)"
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shadow-sm"
+                      >
+                        <Target className="w-3.5 h-3.5 shrink-0" />
+                        <span>ยิงลูกโทษ</span>
+                      </button>
+                    )}
+
                     {/* Sit & Fish Button (near lagoon -> sit immediately; far -> warp to lakeside deck) */}
                     <button
                       type="button"
@@ -2469,7 +2674,7 @@ export default function SchoolMapApp() {
                 )}
 
                 {/* Sprint / Run Toggle */}
-                {!fishingState.isSitting && (
+                {!fishingState.isSitting && !penaltyState.isPlaying && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -2490,21 +2695,23 @@ export default function SchoolMapApp() {
                 )}
 
                 {/* Return to Main Entrance */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    sceneRef.current?.teleportStudentNearBuilding(null);
-                  }}
-                  title="ย้ายตัวละครกลับหน้าประตูทางเข้า"
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                    timeInfo.isNight
-                      ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                  }`}
-                >
-                  หน้าประตู
-                </button>
+                {!penaltyState.isPlaying && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      sceneRef.current?.teleportStudentNearBuilding(null);
+                    }}
+                    title="ย้ายตัวละครกลับหน้าประตูทางเข้า"
+                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      timeInfo.isNight
+                        ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    หน้าประตู
+                  </button>
+                )}
 
                 {/* Exit Walk Mode */}
                 <button
@@ -2531,6 +2738,7 @@ export default function SchoolMapApp() {
             <span className={mutedText}>ผู้พัฒนา :</span>
             <span className="font-medium">นายสราวุธ ภู่แขวงแสง</span>
             <span className={mutedText}>ครูแผนกวิชาช่างก่อสร้าง</span>
+            <span className={`text-[10px] opacity-75 ml-0.5 ${mutedText}`}>{APP_VERSION}</span>
           </div>
 
           {/* Mobile: Compact tap-to-expand badge so it never clutters small screens */}
@@ -2544,10 +2752,13 @@ export default function SchoolMapApp() {
               <span className="leading-snug">
                 <span className={mutedText}>ผู้พัฒนา : </span>
                 <span className="font-medium">นายสราวุธ ภู่แขวงแสง</span>{' '}
-                <span className={mutedText}>ครูแผนกวิชาช่างก่อสร้าง</span>
+                <span className={mutedText}>ครูแผนกวิชาช่างก่อสร้าง</span>{' '}
+                <span className={`text-[10px] opacity-75 ${mutedText}`}>{APP_VERSION}</span>
               </span>
             ) : (
-              <span className={`font-medium ${mutedText}`}>ผู้พัฒนา</span>
+              <span className={`font-medium ${mutedText}`}>
+                ผู้พัฒนา <span className="text-[10px] opacity-75 ml-0.5">{APP_VERSION}</span>
+              </span>
             )}
           </button>
         </div>

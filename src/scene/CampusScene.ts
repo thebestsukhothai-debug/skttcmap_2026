@@ -17,6 +17,7 @@ import {
 import {
   buildStudentCharacter,
   FishingPose,
+  PenaltyActionPose,
   STUDENT_CHARACTER_PRESETS,
   StudentCharacterRig,
   StudentGender,
@@ -28,6 +29,21 @@ export { STUDENT_CHARACTER_PRESETS } from './studentCharacter';
 export type { WeatherCondition } from '../services/weatherService';
 
 export type FishingStatus = 'idle' | 'waiting' | 'biting' | 'reeling' | 'caught';
+
+export type PenaltyGoalSide = 'north' | 'south';
+export type PenaltyStatus = 'idle' | 'ready' | 'windup' | 'flight' | 'goal' | 'saved' | 'missed';
+
+export interface PenaltyState {
+  nearGoal: PenaltyGoalSide | null;
+  isPlaying: boolean;
+  goalSide: PenaltyGoalSide;
+  status: PenaltyStatus;
+  aimNormalized: number;
+  goalsScored: number;
+  attempts: number;
+  streak: number;
+  lastOutcomeMessage: string | null;
+}
 
 export interface CaughtFishInfo {
   nameTh: string;
@@ -61,6 +77,7 @@ export interface CampusSceneCallbacks {
   onContextLost?: (lost: boolean) => void;
   onThunderFlash?: () => void;
   onFishingChange?: (state: FishingState) => void;
+  onPenaltyChange?: (state: PenaltyState) => void;
 }
 
 interface HighwayCar {
@@ -147,6 +164,8 @@ const _cloudColorStorm = new THREE.Color('#475569');
 const _sunColorBright = new THREE.Color('#fff5cc');
 const _skyColorHaze = new THREE.Color('#cfc0aa');
 const _rodTipVec = new THREE.Vector3();
+const _confettiDummy = new THREE.Object3D();
+const _confettiColor = new THREE.Color();
 
 const LAGOON_CURB = {
   minX: -15.7,
@@ -289,6 +308,29 @@ export class CampusScene {
   private caughtFishTailPivot!: THREE.Group;
   private caughtFishMat!: THREE.MeshStandardMaterial;
 
+  // Football penalty shootout mini-game at Field R goalposts
+  private nearGoalCached: PenaltyGoalSide | null = null;
+  private isPenaltyPlaying = false;
+  private penaltyGoalSide: PenaltyGoalSide = 'north';
+  private penaltyStatus: PenaltyStatus = 'idle';
+  private penaltyAimNormalized = 0;
+  private penaltyGoalsScored = 0;
+  private penaltyAttempts = 0;
+  private penaltyStreak = 0;
+  private penaltyLastOutcomeMessage: string | null = null;
+  private penaltyTimer = 0;
+  private penaltyGkDiveSide: -1 | 0 | 1 = 0;
+  private penaltyGkX = 32;
+  private penaltyTargetGroup!: THREE.Group;
+  private penaltySpotRing!: THREE.Mesh;
+  private goalConfettiInst!: THREE.InstancedMesh;
+  private confettiPos = new Float32Array(56 * 3);
+  private confettiVel = new Float32Array(56 * 3);
+  private confettiRot = new Float32Array(56 * 3);
+  private confettiActive = false;
+  private confettiAge = 0;
+  private penaltyExitPos = new THREE.Vector2(32, 20.5);
+
   private labelSnapshots: ProjectedLabel[] = CAMPUS_BUILDINGS.map((b) => ({
     id: b.id,
     x: 0,
@@ -400,6 +442,7 @@ export class CampusScene {
     this.buildFootballMatch();
     this.buildWalkCharacterAndColliders();
     this.buildFishingSystem();
+    this.buildPenaltySystem();
 
     this.applyAtmosphere(this.currentTimeOfDay);
     this.updateCompassHeading();
@@ -1875,6 +1918,75 @@ export class CampusScene {
     this.scene.add(this.caughtFishGroup);
   }
 
+  private buildPenaltySystem() {
+    // 1. 3D Aim Reticle in goalmouth
+    this.penaltyTargetGroup = new THREE.Group();
+    const outerRingMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+        depthTest: false,
+      }),
+    );
+    const innerDotMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: false,
+      }),
+    );
+    const outerRing = new THREE.Mesh(this.track(new THREE.RingGeometry(0.3, 0.43, 24)), outerRingMat);
+    const innerDot = new THREE.Mesh(this.track(new THREE.CircleGeometry(0.14, 18)), innerDotMat);
+    const topArrow = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.14, 0.28, 3)), outerRingMat);
+    topArrow.rotation.z = Math.PI;
+    topArrow.position.y = 0.62;
+    this.penaltyTargetGroup.add(outerRing, innerDot, topArrow);
+    this.penaltyTargetGroup.renderOrder = 20;
+    this.penaltyTargetGroup.visible = false;
+    this.scene.add(this.penaltyTargetGroup);
+
+    // 2. Penalty spot marker ring on grass
+    const spotRingGeo = this.track(new THREE.RingGeometry(0.42, 0.56, 24));
+    spotRingGeo.rotateX(-Math.PI / 2);
+    this.penaltySpotRing = new THREE.Mesh(
+      spotRingGeo,
+      this.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      ),
+    );
+    this.penaltySpotRing.visible = false;
+    this.scene.add(this.penaltySpotRing);
+
+    // 3. Celebratory 3D Confetti Burst InstancedMesh (zero GC)
+    const confettiGeo = this.track(new THREE.BoxGeometry(0.2, 0.04, 0.14));
+    const confettiMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+      }),
+    );
+    this.goalConfettiInst = new THREE.InstancedMesh(confettiGeo, confettiMat, 56);
+    this.goalConfettiInst.frustumCulled = false;
+    this.goalConfettiInst.visible = false;
+    const palette = [0xfacc15, 0x22c55e, 0x38bdf8, 0xf43f5e, 0xa855f7, 0xffffff];
+    for (let i = 0; i < 56; i++) {
+      _confettiColor.setHex(palette[i % palette.length]);
+      this.goalConfettiInst.setColorAt(i, _confettiColor);
+    }
+    if (this.goalConfettiInst.instanceColor) {
+      this.goalConfettiInst.instanceColor.needsUpdate = true;
+    }
+    this.scene.add(this.goalConfettiInst);
+  }
+
   private getGroundHeightAt(x: number, z: number): number {
     if (x >= 14 && x <= 50 && z >= 5 && z <= 53) return 0.28; // Football pitch R
     if (x >= 31 && x <= 49 && z >= -112 && z <= -88) return 0.24; // Futsal T
@@ -1949,6 +2061,9 @@ export class CampusScene {
     if (!enabled && this.isFishing) {
       this.stopFishing();
     }
+    if (!enabled && this.isPenaltyPlaying) {
+      this.stopPenaltyGame();
+    }
 
     if (enabled) {
       this.isFlying = false;
@@ -1962,9 +2077,13 @@ export class CampusScene {
       this.controls.target.set(this.walkPos.x, this.walkPos.y + 1.55, this.walkPos.z);
       this.nearLagoonCached = this.computeNearLagoon(this.walkPos.x, this.walkPos.z);
       this.emitFishingState();
+      this.nearGoalCached = this.computeNearGoal(this.walkPos.x, this.walkPos.z);
+      this.emitPenaltyState();
     } else {
       this.nearLagoonCached = false;
       this.emitFishingState();
+      this.nearGoalCached = null;
+      this.emitPenaltyState();
       this.focusBuilding(null);
     }
   }
@@ -2175,8 +2294,230 @@ export class CampusScene {
     }
   }
 
+  private computeNearGoal(x: number, z: number): PenaltyGoalSide | null {
+    if (x >= 21 && x <= 43 && z >= 4.5 && z <= 21.0) return 'north';
+    if (x >= 21 && x <= 43 && z >= 37.0 && z <= 53.5) return 'south';
+    return null;
+  }
+
+  private emitPenaltyState() {
+    this.callbacks.onPenaltyChange?.({
+      nearGoal: this.nearGoalCached,
+      isPlaying: this.isPenaltyPlaying,
+      goalSide: this.penaltyGoalSide,
+      status: this.penaltyStatus,
+      aimNormalized: this.penaltyAimNormalized,
+      goalsScored: this.penaltyGoalsScored,
+      attempts: this.penaltyAttempts,
+      streak: this.penaltyStreak,
+      lastOutcomeMessage: this.penaltyLastOutcomeMessage,
+    });
+  }
+
+  private resetPenaltyRound() {
+    const isNorth = this.penaltyGoalSide === 'north';
+    const spotZ = isNorth ? 16.0 : 42.0;
+    const kickerZ = isNorth ? 17.6 : 40.4;
+    const gkZ = isNorth ? 8.2 : 49.8;
+    const goalLineZ = isNorth ? 7.2 : 50.8;
+
+    this.penaltyStatus = 'ready';
+    this.penaltyTimer = 0;
+    this.penaltyGkX = 32;
+    this.penaltyGkDiveSide = 0;
+
+    this.ballPos.set(32, 0.6, spotZ);
+    this.ballVel.set(0, 0, 0);
+    if (this.soccerBall) {
+      this.soccerBall.position.copy(this.ballPos);
+      this.soccerBall.rotation.set(0, 0, 0);
+    }
+
+    this.walkJumpHeight = 0;
+    this.walkVelY = 0;
+    this.walkGrounded = true;
+    this.walkVel.set(0, 0);
+    this.walkPos.set(32, 0.28, kickerZ);
+    this.walkCharYaw = isNorth ? Math.PI : 0;
+    this.walkCamYaw = isNorth ? 0 : Math.PI;
+    this.walkCamPitch = 0.22;
+
+    if (this.studentRig) {
+      this.studentRig.root.position.copy(this.walkPos);
+      this.studentRig.root.rotation.y = this.walkCharYaw;
+    }
+
+    const defendingTeam = isNorth ? 'blue' : 'red';
+    for (const p of this.footballPlayers) {
+      if (p.role === 'gk' && p.team === defendingTeam) {
+        p.group.visible = true;
+        p.x = 32;
+        p.z = gkZ;
+        p.angle = isNorth ? 0 : Math.PI;
+        p.group.position.set(32, 0.28, gkZ);
+        p.group.rotation.set(0, p.angle, 0);
+      } else {
+        p.group.visible = false;
+      }
+    }
+
+    this.penaltySpotRing.position.set(32, 0.295, spotZ);
+    this.penaltySpotRing.visible = true;
+
+    const dirSign = isNorth ? 1 : -1;
+    const targetX = 32 + dirSign * this.penaltyAimNormalized * 2.85;
+    const targetY = 1.0 + Math.abs(this.penaltyAimNormalized) * 0.48;
+    this.penaltyTargetGroup.position.set(targetX, targetY, goalLineZ + (isNorth ? 0.12 : -0.12));
+    this.penaltyTargetGroup.visible = true;
+
+    this.emitPenaltyState();
+  }
+
+  public startPenaltyGame(goalSide?: PenaltyGoalSide) {
+    if (!this.hasWebGL) return;
+    if (this.isFishing) {
+      this.stopFishing();
+    }
+    if (!this.walkMode) {
+      this.setWalkMode(true);
+    }
+
+    const chosenSide: PenaltyGoalSide =
+      goalSide ?? this.nearGoalCached ?? (this.walkPos.z > 29 ? 'south' : 'north');
+
+    this.isPenaltyPlaying = true;
+    this.penaltyGoalSide = chosenSide;
+    this.penaltyLastOutcomeMessage = null;
+    this.penaltyExitPos.set(32, chosenSide === 'north' ? 20.5 : 37.5);
+    this.nearGoalCached = chosenSide;
+    this.resetPenaltyRound();
+  }
+
+  public stopPenaltyGame() {
+    if (!this.isPenaltyPlaying) return;
+    this.isPenaltyPlaying = false;
+    this.penaltyStatus = 'idle';
+    this.penaltyLastOutcomeMessage = null;
+    this.penaltyTargetGroup.visible = false;
+    this.penaltySpotRing.visible = false;
+
+    for (const p of this.footballPlayers) {
+      p.group.visible = true;
+      p.x = p.homeX;
+      p.z = p.homeZ;
+      p.vx = 0;
+      p.vz = 0;
+      p.group.position.set(p.homeX, 0.28, p.homeZ);
+      p.group.rotation.set(0, p.angle, 0);
+      p.armL.rotation.set(0, 0, 0);
+      p.armR.rotation.set(0, 0, 0);
+      p.legL.rotation.set(0, 0, 0);
+      p.legR.rotation.set(0, 0, 0);
+    }
+
+    this.ballPos.set(32, 0.6, 29);
+    this.ballVel.set(2.5, 2.0, -3.2);
+    if (this.soccerBall) {
+      this.soccerBall.position.copy(this.ballPos);
+    }
+
+    const safe = this.resolveWalkCollisions(this.penaltyExitPos.x, this.penaltyExitPos.y);
+    this.walkPos.set(safe.x, this.getGroundHeightAt(safe.x, safe.z), safe.z);
+    this.walkVel.set(0, 0);
+    this.studentRig?.root.position.copy(this.walkPos);
+    this.nearGoalCached = this.computeNearGoal(safe.x, safe.z);
+    this.emitPenaltyState();
+  }
+
+  public setPenaltyAim(aim: number) {
+    this.penaltyAimNormalized = THREE.MathUtils.clamp(aim, -1, 1);
+    if (this.isPenaltyPlaying && this.penaltyStatus === 'ready') {
+      const isNorth = this.penaltyGoalSide === 'north';
+      const dirSign = isNorth ? 1 : -1;
+      const goalLineZ = isNorth ? 7.2 : 50.8;
+      const targetX = 32 + dirSign * this.penaltyAimNormalized * 2.85;
+      const targetY = 1.0 + Math.abs(this.penaltyAimNormalized) * 0.48;
+      this.penaltyTargetGroup.position.set(targetX, targetY, goalLineZ + (isNorth ? 0.12 : -0.12));
+    }
+    this.emitPenaltyState();
+  }
+
+  public shootPenalty() {
+    if (!this.hasWebGL || !this.walkMode || !this.isPenaltyPlaying) return;
+    if (
+      this.penaltyStatus === 'goal' ||
+      this.penaltyStatus === 'saved' ||
+      this.penaltyStatus === 'missed'
+    ) {
+      this.penaltyLastOutcomeMessage = null;
+      this.resetPenaltyRound();
+      return;
+    }
+    if (this.penaltyStatus !== 'ready') return;
+
+    this.penaltyStatus = 'windup';
+    this.penaltyTimer = 0.16;
+    this.penaltyLastOutcomeMessage = null;
+    this.penaltyTargetGroup.visible = false;
+    this.emitPenaltyState();
+  }
+
+  private launchPenaltyBall() {
+    const isNorth = this.penaltyGoalSide === 'north';
+    const dirSign = isNorth ? 1 : -1;
+    const targetX = 32 + dirSign * this.penaltyAimNormalized * 2.85;
+    const targetY = 1.0 + Math.abs(this.penaltyAimNormalized) * 0.48;
+    const goalLineZ = isNorth ? 7.2 : 50.8;
+
+    const flightT = 0.56;
+    this.ballVel.x = (targetX - this.ballPos.x) / flightT;
+    this.ballVel.z = (goalLineZ - this.ballPos.z) / flightT;
+    this.ballVel.y = (targetY - this.ballPos.y + 0.5 * 14.0 * flightT * flightT) / flightT;
+
+    // Goalkeeper dives with realistic balance: corner shots reward good aim!
+    const aimZone: -1 | 0 | 1 =
+      this.penaltyAimNormalized < -0.32 ? -1 : this.penaltyAimNormalized > 0.32 ? 1 : 0;
+    const aimWorldSide = (aimZone * dirSign) as -1 | 0 | 1;
+    const r = Math.random();
+    if (aimWorldSide === 0) {
+      this.penaltyGkDiveSide = r < 0.48 ? 0 : r < 0.74 ? -1 : 1;
+    } else {
+      this.penaltyGkDiveSide = r < 0.28 ? aimWorldSide : r < 0.6 ? 0 : (-aimWorldSide as -1 | 1);
+    }
+
+    this.penaltyStatus = 'flight';
+    this.penaltyTimer = 0;
+    this.emitPenaltyState();
+  }
+
+  private spawnGoalConfetti(cx: number, cy: number, cz: number) {
+    this.confettiActive = true;
+    this.confettiAge = 0;
+    this.goalConfettiInst.visible = true;
+    for (let i = 0; i < 56; i++) {
+      const idx = i * 3;
+      this.confettiPos[idx] = cx + (Math.random() - 0.5) * 4.8;
+      this.confettiPos[idx + 1] = cy + (Math.random() - 0.2) * 1.4;
+      this.confettiPos[idx + 2] = cz + (Math.random() - 0.5) * 2.2;
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 5.2;
+      this.confettiVel[idx] = Math.cos(angle) * spd;
+      this.confettiVel[idx + 1] = 4.5 + Math.random() * 5.5;
+      this.confettiVel[idx + 2] = Math.sin(angle) * spd;
+
+      this.confettiRot[idx] = Math.random() * Math.PI * 2;
+      this.confettiRot[idx + 1] = Math.random() * Math.PI * 2;
+      this.confettiRot[idx + 2] = Math.random() * Math.PI * 2;
+    }
+  }
+
   public triggerWalkJump() {
     if (!this.hasWebGL || !this.walkMode) return;
+    if (this.isPenaltyPlaying) {
+      this.shootPenalty();
+      return;
+    }
     if (this.isFishing) {
       if (this.fishingStatus === 'biting') this.reelFishing();
       return;
@@ -2200,6 +2541,9 @@ export class CampusScene {
     if (!this.hasWebGL) return;
     if (this.isFishing) {
       this.stopFishing();
+    }
+    if (this.isPenaltyPlaying) {
+      this.stopPenaltyGame();
     }
     let tx = -2;
     let tz = 102;
@@ -2320,6 +2664,7 @@ export class CampusScene {
     if (floor !== null) {
       if (this.walkMode) {
         if (this.isFishing) this.stopFishing();
+        if (this.isPenaltyPlaying) this.stopPenaltyGame();
         this.walkMode = false;
         this.studentRig.root.visible = false;
         this.controls.enabled = true;
@@ -2350,6 +2695,7 @@ export class CampusScene {
     if (this.walkMode) {
       if (id === null) {
         if (this.isFishing) this.stopFishing();
+        if (this.isPenaltyPlaying) this.stopPenaltyGame();
         this.walkMode = false;
         this.studentRig.root.visible = false;
         this.controls.enabled = true;
@@ -2637,13 +2983,15 @@ export class CampusScene {
         e.preventDefault();
       }
       if (this.walkMode && e.code === 'Space' && !e.repeat) {
-        if (this.isFishing) {
+        if (this.isPenaltyPlaying) {
+          this.shootPenalty();
+        } else if (this.isFishing) {
           this.reelFishing();
         } else {
           this.triggerWalkJump();
         }
       }
-      if (this.walkMode && e.code === 'KeyF' && !e.repeat) {
+      if (this.walkMode && e.code === 'KeyF' && !e.repeat && !this.isPenaltyPlaying) {
         if (this.isFishing) {
           if (this.fishingStatus === 'biting') {
             this.reelFishing();
@@ -2652,6 +3000,13 @@ export class CampusScene {
           }
         } else if (this.nearLagoonCached) {
           this.startFishing(false);
+        }
+      }
+      if (this.walkMode && e.code === 'KeyE' && !e.repeat && !this.isFishing) {
+        if (this.isPenaltyPlaying) {
+          this.stopPenaltyGame();
+        } else if (this.nearGoalCached) {
+          this.startPenaltyGame(this.nearGoalCached);
         }
       }
       this.walkKeys[e.code] = true;
@@ -3011,8 +3366,171 @@ export class CampusScene {
       }
     }
 
-    // Animate 5v5 Football Match on Field R (center [32, 0, 29])
-    if (this.footballPlayers.length > 0 && this.soccerBall) {
+    // Animate 3D celebratory confetti particles when active
+    if (this.confettiActive) {
+      this.confettiAge += delta;
+      if (this.confettiAge >= 2.25) {
+        this.confettiActive = false;
+        this.goalConfettiInst.visible = false;
+      } else {
+        for (let i = 0; i < 56; i++) {
+          const idx = i * 3;
+          this.confettiVel[idx + 1] -= 11.5 * delta;
+          this.confettiPos[idx] += this.confettiVel[idx] * delta;
+          this.confettiPos[idx + 1] = Math.max(
+            0.32,
+            this.confettiPos[idx + 1] + this.confettiVel[idx + 1] * delta,
+          );
+          this.confettiPos[idx + 2] += this.confettiVel[idx + 2] * delta;
+          this.confettiRot[idx] += delta * 6.5;
+          this.confettiRot[idx + 1] += delta * 5.2;
+
+          const fadeScale = this.confettiAge > 1.7 ? Math.max(0.05, (2.25 - this.confettiAge) / 0.55) : 1;
+          _confettiDummy.position.set(
+            this.confettiPos[idx],
+            this.confettiPos[idx + 1],
+            this.confettiPos[idx + 2],
+          );
+          _confettiDummy.rotation.set(
+            this.confettiRot[idx],
+            this.confettiRot[idx + 1],
+            this.confettiRot[idx + 2],
+          );
+          _confettiDummy.scale.setScalar(fadeScale);
+          _confettiDummy.updateMatrix();
+          this.goalConfettiInst.setMatrixAt(i, _confettiDummy.matrix);
+        }
+        this.goalConfettiInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Animate Football: either Penalty Shootout Mini-Game OR 5v5 Match
+    if (this.isPenaltyPlaying && this.soccerBall) {
+      const isNorth = this.penaltyGoalSide === 'north';
+      const defendingTeam = isNorth ? 'blue' : 'red';
+      const gk = this.footballPlayers.find((p) => p.role === 'gk' && p.team === defendingTeam);
+      const gkZ = isNorth ? 8.2 : 49.8;
+      const goalLineZ = isNorth ? 7.2 : 50.8;
+      const pitchY = 0.28;
+
+      if (this.penaltyStatus === 'ready') {
+        const dirSign = isNorth ? 1 : -1;
+        const targetX = 32 + dirSign * this.penaltyAimNormalized * 2.85;
+        const targetY = 1.0 + Math.abs(this.penaltyAimNormalized) * 0.48;
+        this.penaltyTargetGroup.position.set(targetX, targetY, goalLineZ + (isNorth ? 0.12 : -0.12));
+        this.penaltyTargetGroup.scale.setScalar(1 + Math.sin(elapsed * 5.5) * 0.08);
+        this.penaltyTargetGroup.visible = true;
+
+        if (gk) {
+          this.penaltyGkX = 32 + Math.sin(elapsed * 2.6) * 0.65;
+          gk.group.position.set(this.penaltyGkX, pitchY + Math.abs(Math.sin(elapsed * 5.2)) * 0.04, gkZ);
+          gk.group.rotation.set(0, isNorth ? 0 : Math.PI, 0);
+          gk.armL.rotation.set(-0.35, 0, -0.75);
+          gk.armR.rotation.set(-0.35, 0, 0.75);
+          gk.legL.rotation.set(0, 0, 0);
+          gk.legR.rotation.set(0, 0, 0);
+        }
+      } else if (this.penaltyStatus === 'windup') {
+        this.penaltyTimer -= delta;
+        if (this.penaltyTimer <= 0) {
+          this.launchPenaltyBall();
+        }
+      } else if (this.penaltyStatus === 'flight') {
+        this.penaltyTimer += delta;
+        this.ballPos.x += this.ballVel.x * delta;
+        this.ballPos.z += this.ballVel.z * delta;
+        this.ballVel.y -= 14.0 * delta;
+        this.ballPos.y += this.ballVel.y * delta;
+        if (this.ballPos.y < pitchY + 0.32) {
+          this.ballPos.y = pitchY + 0.32;
+          this.ballVel.y = Math.abs(this.ballVel.y) * 0.4;
+        }
+        this.soccerBall.position.copy(this.ballPos);
+        this.soccerBall.rotation.x += this.ballVel.z * delta * 2.0;
+        this.soccerBall.rotation.z -= this.ballVel.x * delta * 2.0;
+
+        if (gk) {
+          const gkTargetX = 32 + this.penaltyGkDiveSide * 2.18;
+          this.penaltyGkX = THREE.MathUtils.damp(this.penaltyGkX, gkTargetX, 8.5, delta);
+          const diveLean = this.penaltyGkDiveSide !== 0 ? (isNorth ? -1 : 1) * this.penaltyGkDiveSide * 0.85 : 0;
+          const diveHop =
+            this.penaltyGkDiveSide !== 0 ? Math.sin(Math.min(1, this.penaltyTimer / 0.55) * Math.PI) * 0.42 : 0;
+          gk.group.position.set(this.penaltyGkX, pitchY + diveHop, gkZ);
+          gk.group.rotation.z = THREE.MathUtils.damp(gk.group.rotation.z, diveLean, 12, delta);
+          gk.armL.rotation.set(-1.35, 0, -0.55);
+          gk.armR.rotation.set(-1.35, 0, 0.55);
+        }
+
+        const crossedGoalLine = isNorth ? this.ballPos.z <= goalLineZ + 0.18 : this.ballPos.z >= goalLineZ - 0.18;
+        if (crossedGoalLine || this.penaltyTimer > 1.35) {
+          const savedByGk =
+            Math.abs(this.ballPos.x - this.penaltyGkX) < 0.94 && this.ballPos.y < 1.96;
+          const insideGoal = Math.abs(this.ballPos.x - 32) < 3.05 && this.ballPos.y < 2.3;
+
+          if (savedByGk) {
+            this.penaltyStatus = 'saved';
+            this.penaltyAttempts += 1;
+            this.penaltyStreak = 0;
+            this.penaltyLastOutcomeMessage = 'ผู้รักษาประตูเซฟไว้ได้! ลองเลือกมุมยิงใหม่ดูนะ';
+            this.ballVel.z = -this.ballVel.z * 0.42;
+            this.ballVel.x += (this.ballPos.x - this.penaltyGkX) * 4.5;
+            this.ballVel.y = 3.2;
+          } else if (insideGoal) {
+            this.penaltyStatus = 'goal';
+            this.penaltyGoalsScored += 1;
+            this.penaltyAttempts += 1;
+            this.penaltyStreak += 1;
+            this.penaltyLastOutcomeMessage =
+              this.penaltyStreak >= 2
+                ? `ยิงเข้าประตู! ยินดีด้วย! (ยิงเข้าติดกัน ${this.penaltyStreak} ลูก)`
+                : 'ยิงเข้าประตู! ยินดีด้วย!';
+            this.ballVel.z *= 0.12;
+            this.ballVel.x *= 0.22;
+            this.ballVel.y = -1.2;
+            this.spawnGoalConfetti(32, 2.35, goalLineZ);
+          } else {
+            this.penaltyStatus = 'missed';
+            this.penaltyAttempts += 1;
+            this.penaltyStreak = 0;
+            this.penaltyLastOutcomeMessage = 'ลูกเฉียดเสาออกข้าง! เล็งมุมใหม่แล้วลองยิงอีกครั้ง';
+            this.ballVel.z = -this.ballVel.z * 0.35;
+          }
+          this.penaltyTimer = 2.25;
+          this.emitPenaltyState();
+        }
+      } else if (
+        this.penaltyStatus === 'goal' ||
+        this.penaltyStatus === 'saved' ||
+        this.penaltyStatus === 'missed'
+      ) {
+        // Post-shot ball settle & GK recovery
+        this.ballPos.x += this.ballVel.x * delta;
+        this.ballPos.z += this.ballVel.z * delta;
+        this.ballVel.y -= 16.0 * delta;
+        this.ballPos.y += this.ballVel.y * delta;
+        if (this.ballPos.y < pitchY + 0.32) {
+          this.ballPos.y = pitchY + 0.32;
+          this.ballVel.y = Math.abs(this.ballVel.y) > 0.8 ? -this.ballVel.y * 0.42 : 0;
+        }
+        const dampGrass = Math.pow(0.25, delta);
+        this.ballVel.x *= dampGrass;
+        this.ballVel.z *= dampGrass;
+        this.ballPos.x = THREE.MathUtils.clamp(this.ballPos.x, 18, 46);
+        this.ballPos.z = THREE.MathUtils.clamp(this.ballPos.z, 5.7, 52.3);
+        this.soccerBall.position.copy(this.ballPos);
+
+        if (gk) {
+          gk.group.position.y = THREE.MathUtils.damp(gk.group.position.y, pitchY, 8, delta);
+          gk.group.rotation.z = THREE.MathUtils.damp(gk.group.rotation.z, 0, 7, delta);
+        }
+
+        this.penaltyTimer -= delta;
+        if (this.penaltyTimer <= 0) {
+          this.resetPenaltyRound();
+        }
+      }
+    } else if (this.footballPlayers.length > 0 && this.soccerBall) {
+      // Normal 5v5 Football Match on Field R (center [32, 0, 29])
       const pitchY = 0.28;
       const minX = 16.5;
       const maxX = 47.5;
@@ -3316,7 +3834,46 @@ export class CampusScene {
         }
       }
 
-      if (!this.isFishing) {
+      if (this.isPenaltyPlaying) {
+        if (this.penaltyStatus === 'ready') {
+          const aimInput = keyRight + this.walkJoystick.x;
+          if (Math.abs(aimInput) > 0.05) {
+            this.setPenaltyAim(this.penaltyAimNormalized + aimInput * 1.45 * delta);
+          }
+        }
+
+        const isNorth = this.penaltyGoalSide === 'north';
+        const goalLineZ = isNorth ? 7.2 : 50.8;
+        const penaltyPose: PenaltyActionPose =
+          this.penaltyStatus === 'windup'
+            ? 'windup'
+            : this.penaltyStatus === 'flight'
+              ? 'followthrough'
+              : this.penaltyStatus === 'goal'
+                ? 'celebrate'
+                : 'ready';
+
+        this.studentRig.root.position.copy(this.walkPos);
+        this.studentRig.root.rotation.y = this.walkCharYaw;
+        this.studentRig.animate(elapsed, 0, 10.6, false, 0, 0, 'none', penaltyPose);
+
+        // Elevated behind-the-kicker penalty shootout camera looking cleanly at ball, GK, and goal
+        const camBackZ = isNorth ? this.walkPos.z + 6.4 : this.walkPos.z - 6.4;
+        _walkCamIdealPos.set(
+          this.walkPos.x + Math.sin(this.walkCamYaw) * 1.8,
+          3.35 + (this.walkCamPitch - 0.22) * 2.5,
+          camBackZ,
+        );
+        _walkCamIdealLook.set(32, 1.45, goalLineZ);
+
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _walkCamIdealPos.x, 7.5, delta);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _walkCamIdealPos.y, 7.5, delta);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _walkCamIdealPos.z, 7.5, delta);
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, _walkCamIdealLook.x, 9, delta);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, _walkCamIdealLook.y, 9, delta);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _walkCamIdealLook.z, 9, delta);
+        this.camera.lookAt(this.controls.target);
+      } else if (!this.isFishing) {
         const isSprinting =
           this.walkSprinting ||
           Boolean(this.walkKeys['ShiftLeft'] || this.walkKeys['ShiftRight']) ||
@@ -3370,6 +3927,12 @@ export class CampusScene {
         if (nearNow !== this.nearLagoonCached) {
           this.nearLagoonCached = nearNow;
           this.emitFishingState();
+        }
+
+        const nearGoalNow = this.computeNearGoal(resolved.x, resolved.z);
+        if (nearGoalNow !== this.nearGoalCached) {
+          this.nearGoalCached = nearGoalNow;
+          this.emitPenaltyState();
         }
 
         this.studentRig.root.position.copy(this.walkPos);

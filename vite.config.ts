@@ -4,9 +4,26 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function getBangkokBuildVersion(): string {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Bangkok',
+    year: '2-digit',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const yy = parts.find((p) => p.type === 'year')?.value ?? '26';
+  const mm = parts.find((p) => p.type === 'month')?.value ?? '12';
+  const dd = parts.find((p) => p.type === 'day')?.value ?? '18';
+  return `version.1.${yy}${mm}${dd}`;
+}
+
 export default defineConfig(() => {
   return {
     base: './',
+    define: {
+      __APP_VERSION__: JSON.stringify(getBangkokBuildVersion()),
+    },
     plugins: [
       react(),
       tailwindcss(),
