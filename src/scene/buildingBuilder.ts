@@ -8,6 +8,7 @@ import {
   createSolarPanelTexture,
   createTakrawCourtTexture,
 } from './textures';
+import { buildConstructionZoneFeatures } from './constructionSign';
 
 export interface AdminCutawayController {
   setFloor: (floor: null | 1 | 2 | 3) => void;
@@ -180,6 +181,157 @@ export function buildAllCampusBuildings(
   const metalSheetTex = track(createMetalSheetTexture(maxAnisotropy));
   const solarPanelTex = track(createSolarPanelTexture(maxAnisotropy));
 
+  // Procedural galvanized horizontal-slat texture for workshop rolling steel shutter doors
+  const shutterCanvas = document.createElement('canvas');
+  shutterCanvas.width = 256;
+  shutterCanvas.height = 256;
+  const sctx = shutterCanvas.getContext('2d')!;
+  sctx.fillStyle = '#cbd5e1';
+  sctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    sctx.fillStyle = '#e2e8f0';
+    sctx.fillRect(0, y, 256, 3);
+    sctx.fillStyle = '#64748b';
+    sctx.fillRect(0, y + 6, 256, 2);
+  }
+  // Subtle vertical guide shadow on left/right edges
+  const sideShadowL = sctx.createLinearGradient(0, 0, 18, 0);
+  sideShadowL.addColorStop(0, 'rgba(30,41,59,0.28)');
+  sideShadowL.addColorStop(1, 'rgba(30,41,59,0)');
+  sctx.fillStyle = sideShadowL;
+  sctx.fillRect(0, 0, 18, 256);
+  const sideShadowR = sctx.createLinearGradient(256, 0, 238, 0);
+  sideShadowR.addColorStop(0, 'rgba(30,41,59,0.28)');
+  sideShadowR.addColorStop(1, 'rgba(30,41,59,0)');
+  sctx.fillStyle = sideShadowR;
+  sctx.fillRect(238, 0, 18, 256);
+
+  const shutterTex = track(new THREE.CanvasTexture(shutterCanvas));
+  shutterTex.colorSpace = THREE.SRGBColorSpace;
+  shutterTex.anisotropy = maxAnisotropy;
+
+  const shutterMat = track(
+    new THREE.MeshStandardMaterial({
+      map: shutterTex,
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.62,
+    }),
+  );
+  const shutterFrameMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.48,
+      metalness: 0.55,
+    }),
+  );
+  const shutterBoxMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.46,
+      metalness: 0.58,
+    }),
+  );
+  const shutterHandleMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.35,
+      metalness: 0.72,
+    }),
+  );
+  const rampMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.85,
+      metalness: 0.04,
+    }),
+  );
+
+  const addWorkshopRollingDoors = (
+    group: THREE.Group,
+    w: number,
+    d: number,
+    plinthH: number,
+  ) => {
+    const frontDoorW = 3.4;
+    const sideDoorW = 3.2;
+    const doorH = 2.85;
+    const offsetX = Math.max(4.9, w * 0.28);
+    const offsetZ = Math.min(3.15, d * 0.24);
+
+    const makeShutterDoor = (doorW: number): THREE.Group => {
+      const doorGroup = new THREE.Group();
+
+      // Corrugated steel shutter curtain (+Z faces outward)
+      const curtain = new THREE.Mesh(
+        track(new THREE.BoxGeometry(doorW, doorH, 0.08)),
+        shutterMat,
+      );
+      curtain.position.set(0, doorH / 2, 0);
+      curtain.castShadow = true;
+      curtain.receiveShadow = true;
+
+      // Left & right steel U-channel guide rails
+      const jambGeo = track(new THREE.BoxGeometry(0.18, doorH + 0.16, 0.2));
+      const jambL = new THREE.Mesh(jambGeo, shutterFrameMat);
+      jambL.position.set(-doorW / 2 - 0.08, doorH / 2 + 0.06, 0.03);
+      const jambR = jambL.clone();
+      jambR.position.x = doorW / 2 + 0.08;
+
+      // Top rolled shutter cassette housing box
+      const hood = new THREE.Mesh(
+        track(new THREE.BoxGeometry(doorW + 0.44, 0.38, 0.36)),
+        shutterBoxMat,
+      );
+      hood.position.set(0, doorH + 0.18, 0.1);
+      hood.castShadow = true;
+
+      // Heavy bottom rail & T-lock pull bar
+      const bottomBar = new THREE.Mesh(
+        track(new THREE.BoxGeometry(doorW, 0.14, 0.12)),
+        shutterFrameMat,
+      );
+      bottomBar.position.set(0, 0.07, 0.03);
+      const handle = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.48, 0.08, 0.06)),
+        shutterHandleMat,
+      );
+      handle.position.set(0, 0.42, 0.06);
+
+      // Ground-level concrete access ramp sloping outward
+      const ramp = new THREE.Mesh(
+        track(new THREE.BoxGeometry(doorW + 0.3, plinthH, 0.78)),
+        rampMat,
+      );
+      ramp.position.set(0, -plinthH / 2, 0.56);
+      ramp.rotation.x = 0.38;
+      ramp.receiveShadow = true;
+
+      doorGroup.add(curtain, jambL, jambR, hood, bottomBar, handle, ramp);
+      return doorGroup;
+    };
+
+    // Front (+Z) & Back (-Z): 2 doors each
+    ([-1, 1] as const).forEach((sideZ) => {
+      ([-offsetX, offsetX] as const).forEach((dx) => {
+        const door = makeShutterDoor(frontDoorW);
+        door.position.set(dx, plinthH, sideZ * (d / 2 + 0.12));
+        door.rotation.y = sideZ === 1 ? 0 : Math.PI;
+        group.add(door);
+      });
+    });
+
+    // East (+X) & West (-X): 2 doors each
+    ([-1, 1] as const).forEach((sideX) => {
+      ([-offsetZ, offsetZ] as const).forEach((dz) => {
+        const door = makeShutterDoor(sideDoorW);
+        door.position.set(sideX * (w / 2 + 0.12), plinthH, dz);
+        door.rotation.y = sideX === 1 ? Math.PI / 2 : -Math.PI / 2;
+        group.add(door);
+      });
+    });
+  };
+
   for (const b of buildings) {
     const group = new THREE.Group();
     group.position.set(b.position[0], b.position[1], b.position[2]);
@@ -255,89 +407,12 @@ export function buildAllCampusBuildings(
       group.add(ridge);
 
       // Special extras per building
+      if (b.id === 'B' || b.id === 'C' || b.id === 'D' || b.id === 'E') {
+        addWorkshopRollingDoors(group, w, d, plinthH);
+      }
+
       if (b.id === 'C') {
-        // 2 Modern-style seating pavilions (ศาลานั่งเล่นสไตล์โมเดิร์น) along south side of C
-        const woodSeatMat = track(
-          new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.58, metalness: 0.04 }),
-        );
-        const modernRoofMat = track(
-          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.45 }),
-        );
-        const concreteDeckMat = track(
-          new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.82, metalness: 0.04 }),
-        );
-
-        [-5.6, 5.6].forEach((bx) => {
-          const pavilion = new THREE.Group();
-          pavilion.position.set(bx, 0, d / 2 + 2.5);
-
-          // Modern terrazzo deck base
-          const deck = new THREE.Mesh(
-            track(new THREE.BoxGeometry(4.8, 0.22, 2.8)),
-            concreteDeckMat,
-          );
-          deck.position.y = 0.11;
-          deck.receiveShadow = true;
-          deck.castShadow = true;
-
-          // 4 slender dark-steel corner pillars
-          const postGeo = track(new THREE.BoxGeometry(0.16, 2.55, 0.16));
-          for (const px of [-2.05, 2.05]) {
-            for (const pz of [-1.05, 1.05]) {
-              const post = new THREE.Mesh(postGeo, darkMetalMat);
-              post.position.set(px, 0.22 + 1.275, pz);
-              post.castShadow = true;
-              pavilion.add(post);
-            }
-          }
-
-          // Sleek cantilevered flat modern roof + warm timber soffit
-          const roofSlab = new THREE.Mesh(
-            track(new THREE.BoxGeometry(5.3, 0.22, 3.3)),
-            modernRoofMat,
-          );
-          roofSlab.position.y = 2.86;
-          roofSlab.castShadow = true;
-
-          const woodSoffit = new THREE.Mesh(
-            track(new THREE.BoxGeometry(4.7, 0.08, 2.7)),
-            woodSeatMat,
-          );
-          woodSoffit.position.y = 2.72;
-
-          // Recessed warm linear ceiling light for night ambiance
-          const ceilingStrip = new THREE.Mesh(
-            track(new THREE.BoxGeometry(2.8, 0.05, 0.22)),
-            mainWindowMat,
-          );
-          ceilingStrip.position.y = 2.67;
-
-          // Modern wooden benches & central table
-          const benchN = new THREE.Mesh(
-            track(new THREE.BoxGeometry(3.4, 0.12, 0.56)),
-            woodSeatMat,
-          );
-          benchN.position.set(0, 0.64, -0.78);
-          benchN.castShadow = true;
-          const benchS = benchN.clone();
-          benchS.position.z = 0.78;
-
-          const tableTop = new THREE.Mesh(
-            track(new THREE.BoxGeometry(2.1, 0.09, 0.72)),
-            woodSeatMat,
-          );
-          tableTop.position.set(0, 0.92, 0);
-          tableTop.castShadow = true;
-
-          const tableLeg = new THREE.Mesh(
-            track(new THREE.BoxGeometry(1.5, 0.68, 0.12)),
-            darkMetalMat,
-          );
-          tableLeg.position.set(0, 0.56, 0);
-
-          pavilion.add(deck, roofSlab, woodSoffit, ceilingStrip, benchN, benchS, tableTop, tableLeg);
-          group.add(pavilion);
-        });
+        buildConstructionZoneFeatures(group, track, darkMetalMat, mainWindowMat, d);
       }
 
       if (b.id === 'M') {

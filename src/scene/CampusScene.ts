@@ -1186,9 +1186,9 @@ export class CampusScene {
     // Tree locations matching Image 1: around Central Lagoon, Front Pond, R, Q, roads, and perimeter
     const treeCoords: Array<[number, number]> = [];
 
-    // Around Central Lagoon (restored around all 4 sides along the outer edge of the footpath)
+    // Around Central Lagoon (keep West rim at z=-52 clear for unobstructed view of CONSTRUCTION sign)
     for (let z = -94; z <= -52; z += 6) {
-      treeCoords.push([-17.3, z]);
+      if (z !== -52) treeCoords.push([-17.3, z]);
       treeCoords.push([19.3, z]);
     }
     // North & South banks of Lagoon (keeping clear of LAGOON_SHRINE at X=-2, Z=-51.2)
@@ -1767,9 +1767,11 @@ export class CampusScene {
       { minX: -68.6, maxX: 73.1, minZ: -127.1, maxZ: -125.9 },
       // East sliding gate (blocks only when closed)
       { minX: 55.2, maxX: 62.8, minZ: 112.4, maxZ: 113.6, isEastGate: true },
-      // Small center tables in C's 2 modern seating pavilions (leaving their decks walkable)
+      // Small center tables in C's 2 seating pavilions (leaving their decks walkable)
       { minX: -44.2, maxX: -43.0, minZ: -49.5, maxZ: -48.5 },
       { minX: -33.0, maxX: -31.8, minZ: -49.5, maxZ: -48.5 },
+      // C's cast-concrete CONSTRUCTION monument sign plinth along West Lagoon Road edge
+      { minX: -24.15, maxX: -22.95, minZ: -57.8, maxZ: -48.0 },
       // Water ponds (Lagoon perimeter footpath around [-17.9..19.9, -98.4..-50.6] stays walkable!)
       { minX: -15.7, maxX: 17.7, minZ: -96.2, maxZ: -52.8 }, // Central Lagoon water
       { minX: 8.2, maxX: 55.8, minZ: 84.2, maxZ: 105.8 }, // Front SE Pond
@@ -2593,6 +2595,12 @@ export class CampusScene {
         } else if (b.id === 'F') {
           tx = 1;
           tz = -101.6;
+        } else if (b.id === 'C') {
+          // Stand on the West edge of the Central Lagoon looking straight at the CONSTRUCTION sign & pavilions
+          tx = -18.8;
+          tz = -52.9;
+          faceTargetX = -25.0;
+          faceTargetZ = -52.9;
         } else if (b.id === 'M_REAR_CARPORT') {
           tx = 34;
           tz = 59.0;
